@@ -1,11 +1,10 @@
 # Configuration reference
 
-This document covers every configuration surface mucli exposes:
+Every configuration surface mucli exposes:
 
 - Command-line flags
 - Environment variables and provider keys
 - Configuration files under `.mu/`
-- Workspace-context files
 - Session variables (runtime knobs)
 
 ## Command-line flags
@@ -23,7 +22,7 @@ Invoke via `python mucli.py [flags]`.
 | `--system <prompt>` | Override the initial system instruction. |
 | `--gui` | Launch the browser GUI in the background (default port 30311). |
 | `--trace` | Launch the GUI and open the Trace Analyzer dashboard (`/trace`). See [tracing.md](tracing.md). |
-| `--trace-analyze <file>` | Print a terminal summary of a trace JSONL file and exit (headless quick-look). See [tracing.md](tracing.md). |
+| `--trace-analyze <file>` | Print a terminal summary of a trace JSONL file and exit. See [tracing.md](tracing.md). |
 | `gui pair` | Show a pairing QR code and code for a phone (valid 10 minutes, one use). See [security.md](security.md) §8. |
 | `gui devices [list\|revoke NAME]` | List paired devices, or revoke one (its streams and terminal close at once). |
 
@@ -58,11 +57,11 @@ binaries, per-stage models and the credential source live in Job settings under 
 (`/job settings`). `/job agents` shows install and credential status. External agents run in the
 same sandboxed stage container with the host CLI mounted read-only and one copied credential;
 rebuild the runtime image after upgrading mucli (`python3 -m mu.jobs.sandbox.build`). See
-[plans/agent_harnesses.md](plans/agent_harnesses.md) for the approval model and limitations.
+[durable_engineering_jobs.md](durable_engineering_jobs.md).
 
 ### Jobs Setup and Doctor
 
-`/job setup` (web: Jobs → Setup; Android: Job settings → Setup; dashboard: `g u`) is a planos-style
+`/job setup` (web: Jobs → Setup; Android: Job settings → Setup; dashboard: `g u`) is a
 checklist: Docker, git identity, the job runtime image, the job controller, mucli stage models,
 Claude Code, Codex, default agents, the sandbox self-test, JIRA, Docker-in-Docker and GPUs. Every
 step checks the machine live and offers the actions that fix it (`/job setup <step> <action>`),
@@ -268,7 +267,7 @@ Shell-command hooks fired at five lifecycle points:
 Hook points: `pre_provider_call`, `post_provider_call`, `pre_tool`,
 `post_tool`, `on_stop`. Hooks at the same point run in priority order
 (lower first). A non-zero exit at `pre_tool` with
-`on_failure: short_circuit` denies the call.
+`on_failure: short_circuit` denies the call. See [hooks.md](hooks.md).
 
 ### `.mu/skills/<name>/SKILL.md` — workspace skills
 
@@ -277,9 +276,8 @@ Workspace-local skills shadow built-ins of the same name. See
 
 ### `.mu/CONTEXT.md` — workspace context
 
-Optional plain-text file auto-loaded into LAYER 1 of the system prompt.
-Use it for project-specific instructions that should always be in
-context.
+Optional file auto-loaded into LAYER 1A of the system prompt. Use it for
+project-specific instructions that should always be in context.
 
 ## Session variables
 
@@ -296,7 +294,7 @@ inspectable via `/get <key>` or `/variables`. Defaults come from
 | `yolo` | bool | `false` | Auto-approve write-side tools. |
 | `max_iterations` | int | `1000` | Hard cap on iterations per conversation turn. When reached mid-work, the agent runs one final consolidation turn (tools disabled) and writes a handoff summary to memory instead of stopping silently. |
 | `session_goal` | str | `""` | The user's pinned top-level task for the current turn, rendered in L3 every iteration so the model keeps direction even when L2 is compacted. Set with `/goal <text>`; clears at end of turn unless `session_goal_sticky` is in effect. |
-| `session_goal_sticky` | bool | `false` | When true (or in `loop`/`feature` mode, which default to sticky), `session_goal` is **not** cleared at end of turn — it persists across turns in L3 until cleared (`/goal clear`) or replaced. Long-horizon multi-turn work needs the goal to survive turn boundaries; conversational default-mode use does not. The `session_goal_sticky_explicit` tracker records whether the user set this via `/set`, so the mode-aware default only applies until overridden. |
+| `session_goal_sticky` | bool | `false` | When true (or in `loop`/`feature` mode, which default to sticky), `session_goal` is **not** cleared at end of turn — it persists across turns in L3 until cleared (`/goal clear`) or replaced. The `session_goal_sticky_explicit` tracker records whether the user set this via `/set`, so the mode-aware default only applies until overridden. |
 | `verify_nudge` | bool | `true` | Default mode: when files changed without a passing check after the last edit, give the model one more iteration to run one (or say why it can't). Never a hard block; the turn receipt marks the turn unverified. |
 | `debug_require_repro` | bool | `false` | Debug mode: block write-side edits while the current case has no reproducer (default: warn once per turn). |
 | `feature_require_approval` | bool | `false` | Feature mode: block write-side edits until the user approves the plan (default: warn once per turn). |
@@ -309,13 +307,12 @@ inspectable via `/get <key>` or `/variables`. Defaults come from
 
 ### Context — global cap
 
-The system prompt mucli sends each turn is composed of seven layers
-(see [the Memory guide](memory_guide.md)). Each layer has its own soft
-budget, and `context_token_limit` is the **hard global cap** the
-provider actually sees. The compactor subtracts the active size of all
-non-L5 layers from the cap before deciding how much room L5
-(conversation history) gets — so a heavy `AGENTS.md` or many expanded
-skills will trigger compaction sooner.
+The system prompt sent each turn is composed of seven layers (see
+[memory_guide.md](memory_guide.md)). Each layer has its own soft budget, and
+`context_token_limit` is the **hard global cap** the provider sees. The compactor
+subtracts the active size of all non-L5 layers from the cap before deciding how
+much room L5 (conversation history) gets — so a heavy `AGENTS.md` or many
+expanded skills trigger compaction sooner.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -323,21 +320,21 @@ skills will trigger compaction sooner.
 | `context_trim_threshold` | float | `0.85` | Fraction of the cap above which compaction kicks in. |
 | `response_token_reserve` | int | `4096` | Tokens reserved for the model's reply. Tune down for small-context models (Ollama 8k). |
 | `auto_compaction_enabled` | bool | `true` | Provider-aware fallback for model-led context management. Clear eligible old tool results first, then summarize if pressure remains. Saved `false` values remain off; provider-overflow recovery always remains enabled. |
-| `auto_compaction_token_limit` | int | `0` | Optional smaller threshold for projected L5 after selective clearing. `0` permits the full provider-aware budget. A positive value retains the half-threshold cleanup target; the default fallback targets 80% of its trigger. Recent/protected results can keep history above the target. Saved nonzero settings are respected; use `/set auto_compaction_token_limit 0` to remove a previous 64k limit. |
-| `tool_result_floor` | int | `4` | Trailing tool-result messages in the active turn that compaction (including emergency compaction) must leave verbatim (R3). Prevents mid-turn compaction from dropping results just received. Mode-aware: `loop`/`feature` modes raise this to at least 8 (long-horizon work re-covers more files). |
-| `tool_result_cache_entries` | int | `50` | Max entries in the tool-result sidecar cache (`recall()` + auto-recall by locator). Mode-aware: `loop`/`feature` modes raise this to at least 256. |
-| `tool_result_cache_bytes` | int | `524288` | Max bytes in the tool-result sidecar cache. Mode-aware: `loop`/`feature` modes raise this to at least 2 MB. |
+| `auto_compaction_token_limit` | int | `0` | Optional smaller threshold for projected L5 after selective clearing. `0` permits the full provider-aware budget. A positive value retains the half-threshold cleanup target; the default fallback targets 80% of its trigger. Recent/protected results can keep history above the target. |
+| `tool_result_floor` | int | `4` | Trailing tool-result messages in the active turn that compaction (including emergency compaction) must leave verbatim. Prevents mid-turn compaction from dropping results just received. Mode-aware: `loop`/`feature` raise this to at least 8. |
+| `tool_result_cache_entries` | int | `50` | Max entries in the tool-result sidecar cache (`recall()` + auto-recall by locator). Mode-aware: `loop`/`feature` raise this to at least 256. |
+| `tool_result_cache_bytes` | int | `524288` | Max bytes in the tool-result sidecar cache. Mode-aware: `loop`/`feature` raise this to at least 2 MB. |
 | `emergency_keep_recent` | int | `2` | Trailing messages kept verbatim by emergency (pre-flight) compaction — smaller than the normal keep-recent so budget is reclaimed fast; `tool_result_floor` still protects recent tool results. |
 | `compact_history` | bool | `false` | Remove completed-turn tool metadata after a response. Disabled by default to preserve inspectable history. |
-| `progress_checkpoint_every` | int | `0` | Optional periodic L2 progress checkpoint: every N iterations, fold recent history into the structured `conversation_summary` **without compacting** (the anchor doesn't advance and entries stay in L5). `0` disables in every mode. Model-maintained checkpoints avoid extra periodic summary requests by default; set a positive cadence to opt in. |
-| `recoverage_stall_threshold` | int | `4` | Context-gathering stall detection: number of consecutive iterations that re-read files already read this turn **without** a concrete change (write/bash/spawn) before a "stop gathering, act" re-orient nudge is injected. `0` disables. Catches the diffuse re-coverage stall that doesn't form a clean repeated/periodic tool sequence. |
+| `progress_checkpoint_every` | int | `0` | Optional periodic L2 progress checkpoint: every N iterations, fold recent history into the structured `conversation_summary` **without compacting** (the anchor doesn't advance and entries stay in L5). `0` disables. |
+| `recoverage_stall_threshold` | int | `4` | Context-gathering stall detection: consecutive iterations that re-read files already read this turn **without** a concrete change (write/bash/spawn) before a "stop gathering, act" re-orient nudge is injected. `0` disables. |
 
 ### Provider retry (transient failures)
 
-When the provider returns a transient error (429, 503, timeout,
-connection reset), mucli backs off exponentially. The retry loop is
-bounded by a cumulative-wait budget rather than a fixed retry count so
-real outages get meaningful backoff without infinite stalling.
+On a transient error (429, 503, timeout, connection reset) mucli backs off
+exponentially. The retry loop is bounded by a cumulative-wait budget rather than
+a fixed retry count, so a real outage gets meaningful backoff without infinite
+stalling.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -346,23 +343,20 @@ real outages get meaningful backoff without infinite stalling.
 | `provider_retry_max_delay` | float | `30.0` | Cap on any single sleep — backoff stops doubling here. |
 | `provider_max_retries` | int | `30` | Safety belt against pathological 0-delay loops; the budget is normally the binding constraint. |
 
-Inspect live usage with `/memory` — every layer is shown with its
-current token count and per-layer cap, plus a **TOTAL** row against
-`context_token_limit`.
+Inspect live usage with `/memory` — every layer shows its current token count and
+per-layer cap, plus a **TOTAL** row against `context_token_limit`.
 
 ### Per-layer budgets
 
-Each layer's budget is a soft cap on how much of *that* content gets
-included on a turn. All are settable via `/set` and visible in
-`/variables`.
+Each layer's budget is a soft cap on how much of *that* content is included on a
+turn. All are settable via `/set` and visible in `/variables`.
 
 The five char-budget variables below **scale proportionally with
-`context_token_limit`** (`utils/config.py:compute_layer_char_budgets`):
-at the reference limit of `480000` each lands on its target token
-budget × 4 chars, and it never drops below an absolute floor (the
-historical minimum). So the "default" column is the value at the
-default `context_token_limit = 480000`; lowering the global cap
-shrinks these toward their floors, and raising it grows them.
+`context_token_limit`** (`utils/config.py:compute_layer_char_budgets`): at the
+reference limit of `480000` each lands on its target token budget × 4 chars, and
+never drops below an absolute floor. So the "default" column is the value at the
+default `context_token_limit = 480000`; lowering the global cap shrinks these
+toward their floors, and raising it grows them.
 
 | Variable | Type | Default | Floor | Layer | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -374,44 +368,39 @@ shrinks these toward their floors, and raising it grows them.
 | `retrieval_context_char_limit` | int | `40000` | `10000` | **L4B** | Semantic-retrieval snippets injected for the current turn. |
 | `retrieval_top_k` | int | `5` | — | **L4B** | Number of semantic-retrieval hits to consider when assembling L4B. |
 
-**L4** (recent tool activity) and **L5** (conversation history) have no
-per-layer char budget of their own. L4 is retained verbatim; the agent manages
-cleanup with `context_status`, `checkpoint_progress`, and `compact`, while the
-hard context ceiling remains the safety backstop.
-summary; L5 gets whatever the global cap minus the response reserve and
-the other layers leaves over. Neither is settable via `/set layer`.
+**L4** (recent tool activity) and **L5** (conversation history) have no per-layer
+char budget. L4 is retained verbatim; the agent manages cleanup with
+`context_status`, `checkpoint_progress`, and `compact`. L5 gets whatever the
+global cap leaves after the response reserve and the other layers. Neither is
+settable via `/set layer`.
 
 #### Layer-budget shortcuts
 
-Layer IDs are easier to remember than the underlying variable names.
-Both `/set` and `/get` accept a `layer` subcommand:
+Layer IDs are easier to remember than the variable names. Both `/set` and `/get`
+accept a `layer` subcommand:
 
 ```
-/set layer L1 6000         # 6000 tokens; stored as 24000 chars in
+/set layer L1 6000         # 6000 tokens; stored as 24000 chars
 /get layer L1              # tokens + underlying chars
 /get layer                 # table of all five layer budgets
 ```
 
-The value is in **tokens** — matching the unit shown in `/memory` and
-the splash banner — and is converted to chars at a 4:1 ratio for the
-underlying `_chars` variable. (Setting the variable directly in chars
-
-Layer IDs autocomplete on Tab. Valid IDs are `L1A`, `L1B`, `L2`, `L3`,
-`L4B`. `L4` and `L5` are rejected — L4 is agent-managed and L5 is the
-global-cap remainder; use `context_status` / `compact` or adjust
-`context_token_limit` instead.
+The value is in **tokens** — matching the unit shown in `/memory` and the splash
+banner — and is converted to chars at 4:1 for the underlying `_chars` variable.
+Layer IDs autocomplete on Tab. Valid IDs: `L1A`, `L1B`, `L2`, `L3`, `L4B`. `L4`
+and `L5` are rejected — L4 is agent-managed and L5 is the global-cap remainder;
+use `context_status` / `compact` or adjust `context_token_limit` instead.
 
 ### Notes
 
-- All char-budgets are **soft caps**: the layer is truncated to that
-  many chars before being injected into the prompt, then re-counted in
-  tokens (via `tiktoken`) for the per-layer fill display and the
-  global-cap accounting.
-- Tightening any per-layer budget frees room for L5. Loosening one
-  steals from L5 — you'll see compaction fire sooner.
-- `/set <name> 0` typically disables a layer (subject to `min(1, ...)`
-  floors in the renderer). To disable a *file-list*-style layer, set
-  the corresponding `*_files` variable to an empty string.
+- All char-budgets are **soft caps**: the layer is truncated to that many chars
+  before injection, then re-counted in tokens (via `tiktoken`) for the per-layer
+  fill display and global-cap accounting.
+- Tightening any per-layer budget frees room for L5. Loosening one steals from
+  L5 — compaction fires sooner.
+- `/set <name> 0` typically disables a layer (subject to `min(1, ...)` floors in
+  the renderer). To disable a file-list-style layer, set the corresponding
+  `*_files` variable to an empty string.
 
 ### Memory and scratchpad
 
@@ -449,29 +438,35 @@ global-cap remainder; use `context_status` / `compact` or adjust
 
 ### Prompt caching
 
-Every request is laid out so the provider can reuse its prefix: tools, then a system prompt that
-stays byte-stable across turns (`prompt_prefix_stable`), then the history, then a request-only
-tail. Two request-only blocks carry what changes:
+Every request is laid out so the provider can reuse its prefix: tools, then a
+system prompt that stays byte-stable across turns (`prompt_prefix_stable`), then
+the history, then a request-only tail. Two request-only blocks carry what
+changes:
 
-- **Turn context**, on the turn's own user message: the turn-scoped goal, the bodies of skills
-  triggered by the message (the system prompt keeps only the skills index), the durable recall
-  and any resumption briefing. It is cached with the history for the rest of the turn.
-- **Runtime state**, the last block: clock, memory and scratchpad snapshots, delegated work.
+- **Turn context**, on the turn's own user message: the turn-scoped goal, the
+  bodies of skills triggered by the message (the system prompt keeps only the
+  skills index), the durable recall and any resumption briefing. Cached with the
+  history for the rest of the turn.
+- **Runtime state**, the last block: clock, memory and scratchpad snapshots,
+  delegated work.
 
 Per provider:
 
-- **Anthropic:** explicit cache breakpoints on the tools, the system prompt and the history just
-  before the runtime state (or automatic caching when there is none), all with
-  `anthropic_cache_ttl`. `ANTHROPIC_AUTO_CACHE=0` turns caching off for proxies that reject it.
-- **OpenAI:** caching is automatic; requests carry a per-session `prompt_cache_key`. GPT-5.6 and
-  later get explicit `prompt_cache_breakpoint` markers on the system prompt (sent as the leading
-  developer message) and on the last stable user block, because their implicit breakpoint would
-  land on the volatile tail. If an endpoint rejects the markers, mucli falls back to the plain
-  request.
-- **Ollama:** there is no request-level cache; a loaded model reuses the KV cache of the longest
-  matching prefix. Keep the model loaded (`ollama_keep_alive`, e.g. `30m`; the daemon default is
-  five minutes), keep `num_ctx` constant (mucli sends one value per model, since a change reloads
-  it), and use `ollama_side_model` so summaries don't evict the main model's cache.
+- **Anthropic:** explicit cache breakpoints on the tools, the system prompt and
+  the history just before the runtime state (or automatic caching when there is
+  none), all with `anthropic_cache_ttl`. `ANTHROPIC_AUTO_CACHE=0` turns caching
+  off for proxies that reject it.
+- **OpenAI:** caching is automatic; requests carry a per-session
+  `prompt_cache_key`. GPT-5.6 and later get explicit `prompt_cache_breakpoint`
+  markers on the system prompt (sent as the leading developer message) and on the
+  last stable user block, because their implicit breakpoint would land on the
+  volatile tail. If an endpoint rejects the markers, mucli falls back to the
+  plain request.
+- **Ollama:** there is no request-level cache; a loaded model reuses the KV cache
+  of the longest matching prefix. Keep the model loaded (`ollama_keep_alive`,
+  e.g. `30m`; the daemon default is five minutes), keep `num_ctx` constant (mucli
+  sends one value per model, since a change reloads it), and use
+  `ollama_side_model` so summaries don't evict the main model's cache.
 
 ### Loop mode
 
@@ -479,18 +474,20 @@ Per provider:
 | --- | --- | --- | --- |
 | `loop_detection_enabled` | bool | `true` | Detect and break tight repeat loops. |
 | `loop_detection_repeat_threshold` | int | `5` | Repeat count that trips (tight) pattern-based loop detection. |
-| `loop_detection_periodic_max_period` | int | `6` | Soft knob (not in the canonical schema, but settable via `/set` and read with `int()`): max spacing, in tool calls, between two equal tool-name sequences for the *periodic* loop detector (R7) to flag a repeat. Lower = stricter. |
-| `retryable_escalation_threshold` | int | `3` | Soft knob (settable via `/set`, read with `int()`): when a tool hits the same retryable error this many times in one turn with different args (which evades pattern detection), inject an escalation telling the model to change approach (R8). |
+| `loop_detection_periodic_max_period` | int | `6` | Soft knob (settable via `/set`, read with `int()`): max spacing, in tool calls, between two equal tool-name sequences for the *periodic* loop detector to flag a repeat. Lower = stricter. |
+| `retryable_escalation_threshold` | int | `3` | Soft knob (settable via `/set`, read with `int()`): when a tool hits the same retryable error this many times in one turn with different args, inject an escalation telling the model to change approach. |
 
 ### Ollama tuning
 
-Ollama runs a model one of three ways: **directly on ollama.com** (`ollama_mode cloud`), **through
-the local daemon to a `:cloud` model** (detected from the tag or `/api/tags` `remote_host`), or
-**locally**. Local models always get one explicit, constant `num_ctx` of at least 64k (capped by
-the model's trained window): a missing or changing value makes the daemon reload the model (tens
-of seconds) and its default is often only 4096. Cloud routes never send `num_ctx` or `keep_alive`.
-Each extra `OLLAMA_NUM_PARALLEL` slot on the daemon costs another `num_ctx` of KV memory; mucli
-does not serialize subagents itself. Generation parameters below: `0` means "server default".
+Ollama runs a model one of three ways: **directly on ollama.com**
+(`ollama_mode cloud`), **through the local daemon to a `:cloud` model** (detected
+from the tag or `/api/tags` `remote_host`), or **locally**. Local models always
+get one explicit, constant `num_ctx` of at least 64k (capped by the model's
+trained window): a missing or changing value makes the daemon reload the model
+(tens of seconds) and its default is often only 4096. Cloud routes never send
+`num_ctx` or `keep_alive`. Each extra `OLLAMA_NUM_PARALLEL` slot on the daemon
+costs another `num_ctx` of KV memory; mucli does not serialize subagents itself.
+Below, `0` means "server default".
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -511,13 +508,12 @@ does not serialize subagents itself. Generation parameters below: `0` means "ser
 
 ## How configuration is layered
 
-1. **CLI flags** (`--provider`, `--model`, `--workspace`, `--yolo`, ...)
-   set initial state for the session.
+1. **CLI flags** (`--provider`, `--model`, `--workspace`, `--yolo`, ...) set
+   initial state for the session.
 2. **Environment variables** provide credentials and host URLs.
-3. **`.mu/*.json` files** declare durable infrastructure (hooks) and are
-   loaded per-workspace.
-4. **Session variables** (`/set`) override defaults at runtime and
-   persist with the session via `/list` / `/load`.
+3. **`.mu/*.json` files** declare durable infrastructure (hooks), loaded
+   per-workspace.
+4. **Session variables** (`/set`) override defaults at runtime and persist with
+   the session.
 
-Variables and saved sessions live under `MUCLI_HOME` (default
-`~/.mucli/`).
+Variables and saved sessions live under `MUCLI_HOME` (default `~/.mucli/`).

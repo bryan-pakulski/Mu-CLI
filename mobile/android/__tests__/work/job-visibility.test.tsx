@@ -158,8 +158,8 @@ describe('job page', () => {
   });
 
   it('shows a failed job setup as a warning while the job keeps running (jobs run unattended)', async () => {
-    const message = 'Job setup for build environment `rsq` failed: `npm ci` exited 1. The job continues without it.';
-    core.job.mockResolvedValue({ ...baseVm, state: 'planning', setup_warning: { binding: 'rsq', command: 'npm ci', message } });
+    const message = 'Job setup for build environment `acme` failed: `npm ci` exited 1. The job continues without it.';
+    core.job.mockResolvedValue({ ...baseVm, state: 'planning', setup_warning: { binding: 'acme', command: 'npm ci', message } });
     const screen = render(<JobDetailScreen route={{ params: { jobId: 'j' } } as any} navigation={navigation as any} />);
     expect(await screen.findByTestId('job-setup-warning')).toBeTruthy();
     expect(screen.getByText('Job setup failed; the job continued without it')).toBeTruthy();

@@ -169,14 +169,14 @@ def test_build_context_never_copies_host_state_or_reference_archive(tmp_path):
     source, target = tmp_path / "source", tmp_path / "target"
     source.mkdir()
     target.mkdir()
-    for name in ("mu", "providers", "utils", ".git", ".planos_review"):
+    for name in ("mu", "providers", "utils", ".git", ".reference_archive"):
         (source / name).mkdir()
         (source / name / "file.py").write_text("# source")
     (source / "mu" / ".env").write_text("secret")
     (source / "mucli.py").write_text("# entry")
     (source / "requirements.txt").write_text("httpx\n# For voice / audio\ntorch\n")
     prepare_context(source, target)
-    assert not (target / ".git").exists() and not (target / ".planos_review").exists()
+    assert not (target / ".git").exists() and not (target / ".reference_archive").exists()
     assert not (target / "mu" / ".env").exists()
     assert (target / "mu" / "file.py").exists()
 

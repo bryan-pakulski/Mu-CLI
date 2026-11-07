@@ -753,7 +753,7 @@ def test_gitea_fingerprints_cover_sign_in_only_instances():
 
 
 def test_unknown_host_resolves_to_gitea_by_probe_then_opens_a_pull_request(tmp_path, monkeypatch):
-    """git.resqvision-util.com.au-style hosts: no name hint, no provider_hosts entry."""
+    """git.example.com-style hosts: no name hint, no provider_hosts entry."""
     from mu.jobs import publish, publish_tokens
     origin = "ssh://git@git.example-util.com.au:2222/Team/app.git"
     probed = []

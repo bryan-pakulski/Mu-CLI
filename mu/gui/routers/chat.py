@@ -363,7 +363,10 @@ async def send_message(request: Request, payload: Dict[str, Any]):
     await bus.publish(
         {"kind": "user_message", "text": text, "attachments": attachments, "session_name": name}
     )
-    return await launch_turn(request.app, session, text, attachments=attachments)
+    from .workspace_code import expand_commit_refs
+
+    agent_text = await asyncio.to_thread(expand_commit_refs, session, text)
+    return await launch_turn(request.app, session, agent_text, attachments=attachments)
 
 
 async def launch_turn(app, session, text: str, *, attachments: Optional[list] = None) -> Dict[str, Any]:

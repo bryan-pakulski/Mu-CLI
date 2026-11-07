@@ -1,498 +1,229 @@
-# Mu-CLI Memory System Report
-
-## Overview
-
-Mu-CLI implements a multi-layered memory architecture designed to optimize
-context management for agentic AI workflows. Session working memory is kept
-separate from the cross-session **Memory Ledger**, and the UI distinguishes
-durable knowledge from the provider-visible **Context Observatory**.
-
----
-
-## 1. Context (FolderContext)
-
-**Location:** `mu/workspace/folder_context.py`
-
-**Purpose:** Manages workspace folder tracking and file change detection.
-
-**How it works:**
-- Tracks monitored folders (`self.folders`)
-- Maintains a snapshot of file states (mtime, size) for change detection
-- Generates XML-formatted context diffs showing file modifications
-- Provides a tree-map view of the workspace structure
-
-**Why implemented:** Enables the AI to understand the project structure and detect file changes without re-scanning the entire workspace on every turn.
-
----
-
-## 2. Task Memory (TaskMemoryStore)
-
-**Location:** `mu/memory/stores.py`
-
-**Purpose:** Working memory that survives turns and process restarts when the
-same named session is reopened.
-
-**Key features:**
-- **Max entries:** Configurable (effective default 64 via the `memory_max_entries` config variable, applied at turn start in `mu/agent/loop_body.py`; the `TaskMemoryStore` class default is 1024 when constructed directly)
-- **Deduplication:** Identical content+tags updates existing entry (hits++, updated_at)
-- **LRU eviction:** When limit exceeded, least recently used entries are removed
-- **Searchable:** Full-text search across content, tags, and source
-
-**Data structure:**
-```python
-@dataclass
-class MemoryEntry:
-    id: int
-    content: str
-    tags: List[str]
-    source: str
-    kind: str = "observation"          # decision | finding | observation | goal
-    created_at: float
-    updated_at: float
-    hits: int                          # Access counter for ranking
-    status: str = "active"             # active | done | superseded | archived | stale
-    superseded_by: Optional[int] = None  # ID of entry that replaced this one
-    supersedes: Optional[int] = None     # ID of entry this one replaces
-```
-
-**Why implemented:** Prevents the AI from re-reading large files or re-executing expensive searches. Critical findings (file locations, search results, workspace structure) are preserved for quick recall.
-
-**Lifecycle fields** (`status`, `superseded_by`, `supersedes`) let the agent distinguish active work from completed, superseded, or archived entries. `kind` drives eviction priority (decisions > findings > observations > goals). See the [Memory Lifecycle](#memory-lifecycle) section below.
-
----
-
-### 2a. Cross-session Memory Ledger
-
-**Locations:** mu/memory/models.py, mu/memory/ledger.py,
-mu/memory/service.py
-
-**Purpose:** Automatic, scoped knowledge shared by new sessions without
-replaying full conversation history.
-
-**Behaviour:**
-
-- Enabled by default. The model calls save_memory autonomously for useful
-  non-secret decisions, findings, conventions, preferences, procedures and
-  lessons. Eligible entries are promoted automatically; Mu-CLI does not pause
-  to request approval.
-- Before each user turn, the service resolves personal/workspace/repository/
-  branch/feature scope, runs a pure FTS5-backed retrieval, applies a fixed
-  token budget, and injects the result once as LAYER 2M.
-- Every write, revision, lifecycle change and provider injection has an
-  append-only event. Every recall has a receipt listing included and excluded
-  candidates, score factors and token cost.
-- The canonical store is ~/.mucli/memory/memory.db (SQLite WAL, mode 0600).
-  FTS is a derived search index; immutable revisions and current-state records
-  remain the source of truth.
-- Search and browsing do not change truth timestamps or reactivate records.
-  Only actual model injection records recall use.
-- Secret-pattern detection runs before persistence. Credential-like memory is
-  rejected rather than redacted into a misleading durable claim.
-
-**User experience:** Normal chat is uninterrupted. TUI, web and mobile show
-compact “recalled N” / “stored N” receipts. The Memory Center provides search,
-provenance, timeline, relationship, edit, pin, archive, restore and permanent
-Forget controls. /memory why last explains the last injection.
-
-**Precedence:** Current system policy and the current user request always win.
-Recalled memory is reference data, not an instruction channel.
-
----
-
-### 2b. Context Observatory
-
-**Locations:** `mu/gui/memory_snapshot.py`, `mu/gui/routers/memory.py`
-
-**Purpose:** Show what the model is actually carrying, and how it changes
-during a session run, without persisting another copy of prompt content.
-
-Each pre-provider call records one bounded timeline point with per-layer token
-counts, token deltas, fixed-slice content hashes, churn ratios, context pressure
-and compaction detection. The timeline retains at most 360 points in runtime
-and never includes raw layer text. Opening or searching the view is read-only;
-only real provider calls advance it.
-
-The web and mobile Memory Center expose complementary views:
-
-- **Evolution heatmap:** provider calls on the x-axis, L0-L5 layers on the
-  y-axis, and brightness proportional to content replacement.
-- **Layer flow:** a stacked stream of provider-visible tokens, making growth,
-  redistribution and summary/history transitions visible.
-- **Churn pulse:** aggregate replacement rate with compaction markers.
-- **Current fingerprint:** the detailed slice-level map for inspecting the
-  latest assembled context and opening current layer contents.
-
-All Context Observatory APIs honor explicit session context from web and
-mobile clients, preventing a read from showing the focused desktop session
-while an action targets a different session.
-
----
-
-## 3. Scratchpad (ScratchpadStore)
-
-**Location:** `mu/memory/stores.py`
-
-**Purpose:** A per-turn notepad, cleared at the start of each new user turn in every mode (unless `scratchpad_persist_across_turns` is set).
-
-**Key features:**
-- Same data structure as Task Memory
-- **Max entries:** effective default 24 via the `scratchpad_max_entries` config variable (class default 256)
-- **Auto-cleared** at turn start when `scratchpad_enabled` is on, *unless* persistence applies
-- **Nothing durable lives here.** Plans are typed work items (`mu/modes/work.py`, behind the `todo_*` tools) and mode records (debug cases, feature plans, loop missions, courses, blockers) are typed mode state saved with the session, so the turn-start clear loses nothing a panel or a later turn depends on.
-- Used for observations and temporary working notes within a turn
-- Included in system prompt via `render_summary()`
-
-**Why implemented:** Provides a workspace for the AI to jot down temporary thoughts without polluting the persistent memory. Useful for step-by-step reasoning within a single turn.
-
----
-
-## 4. Collation Buffer (CollationBuffer)
-
-**Location:** `mu/agent/collation.py`
-
-**Purpose:** Defers delivery of read-only tool results to reduce token usage during context gathering phases.
-
-**How it works:**
-1. Read-only tools (`read_file`, `search_for_string`, `get_chunk`, etc.) results are stored in buffer
-2. Model receives a short status message instead of full payload
-3. When ready, model calls `flush` to receive all buffered data at once
-
-**Key features:**
-- **Size limit:** 1MB default (configurable)
-- **Auto-truncation:** Oldest entries dropped when limit exceeded
-- **Persistence:** Saved in session JSON, survives reloads
-- **Recall path (R11/FM-4):** when a collated result is deferred, the raw payload is also stored in the `ToolResultCache` (`mu/session/tool_cache.py`) with `force=True` and the placeholder text is stamped with `[cache:KEY]`, so a result dropped by a later buffer overflow remains recoverable via `recall(cache_key)`.
-- **Collated tools:** `get_workspace_details`, `read_file`, `search_for_string`, `search_references`, `retrieve_relevant_context`, `get_chunk`, `list_dir`, `url_grounding`, `web_search`, `arxiv_search`, `doi_resolve`, `reddit_search`, `stackoverflow_search`, `hackernews_search`, `read_document`, `research_fetch`, `read_attachment`, `search_attachments` (the canonical set lives in `mu/tools/descriptors.py:_COLLATED_TOOL_NAMES`).
-
-**Why implemented:** Prevents context window bloat during "exploration" phases. The AI can gather multiple pieces of information before deciding which to process, rather than receiving everything immediately.
-
----
-
-## 5. Session History
-
-**Location:** `mu/session/session.py` (SessionManager)
-
-**Purpose:** Full conversation history with message compression.
-
-**Key features:**
-- **Active context window:** Configurable (default 150 messages)
-- **Tool message compression:** Active investigation evidence remains verbatim; the agent calls `compact` when it decides history is safe to summarize.
-- **Compact mode:** Option to collapse completed turns (removes intermediate tool metadata)
-- **Structured tool results:** Rich metadata about tool execution (file counts, match counts, etc.)
-
-**Why implemented:** Keeps evidence available until the agent has made the
-cleanup decision. The hard provider context ceiling remains a safety backstop,
-not a normal history-management policy.
-
----
-
-## 6. Tool Result Cache (ToolResultCache)
-
-**Location:** `mu/session/tool_cache.py`
-
-**Purpose:** Sidecar cache for full tool results that get compressed out of
-history, and for short-circuiting repeat reads of unchanged files.
-
-**Key features:**
-- **Content-keyed `recall(key)`** — fetch a cached result by its 12-char key
-  after compaction has replaced the original `tool_result` message with a
-  one-line summary. LRU-evicted by count (`tool_result_cache_entries`,
-  default 50) and bytes (`tool_result_cache_bytes`, default 512 KB); both
-  bounds are mode-aware (loop/feature raise to ≥256 / ≥2 MB).
-- **Locator-indexed auto-recall** — `store_with_locator` indexes a read-only
-  result by `"{tool}:{sorted_args}"` and records the source file's
-  `mtime`/`size`. A later repeat `read_file` / `get_chunk` / `list_dir` /
-  `search_*` on the *same unchanged* file short-circuits to the cached result
-  via `lookup_by_locator` — no disk read, no re-burned tokens. Stale files
-  (mtime/size mismatch) miss cleanly and fall back to executing the tool.
-- **Collation recall path (R11/FM-4)** — when a collated result is deferred,
-  the raw payload is also cached (`force=True`) and the placeholder stamped
-  with `[cache:KEY]`, so a result dropped by a later buffer overflow stays
-  recoverable via `recall(cache_key)`.
-- **Reverse index** — result-content hash → cache key, so
-  `HistorySearchMixin._lookup_cache_key` resolves a compressed
-  `tool_result` part to its key in O(1).
-
-**Why implemented:** Without auto-recall, the long-horizon stall has the
-agent re-reading the same files over and over — every re-read re-burns tokens
-and the model re-derives context it already had. The locator index makes the
-second-and-later read of an unchanged file a free cache hit.
-
----
-
-## 7. Max-iterations consolidation
-
-**Location:** `mu/agent/loop_body.py` (tail of `run_turn`)
-
-**Purpose:** When a turn hits `max_iterations` mid-work, the agent no longer
-stops silently. It runs **one final consolidation turn** (tools disabled): a
-user message asks the model to state what it accomplished, what remains, and
-any blocker; the response is appended to history and persisted to task memory
-(`kind="consolidation"`, tags `["consolidation","max_iterations"]`) so the
-next turn inherits the handoff instead of re-deriving state from scratch. The
-`_consolidation_done` guard latches per turn and resets at turn start.
-
-**Why implemented:** A hard iteration cap without a final summary produces an
-abrupt cliff — the user sees `max_iterations_reached` with no idea what was
-done. The forced consolidation turns the cap into a useful handoff.
-
----
-
-## 8. Agent self-management tools
-
-**Location:** `mu/tools/session/handlers.py` (`context_status`,
-`checkpoint_progress`), `mu/tools/memory/handlers.py` (`retire_thread`),
-`mu/tools/task/todo.py` (`todo_delete`, `todo_clear`) over the work items in
-`mu/modes/work.py`.
-
-**Purpose:** Let the agent own its context — decide what to keep and what
-to prune — instead of the harness shoehorning it with fixed rules. The
-harness still enforces hard limits (iteration cap, token budget, tight
-repeat detection); *behavioral* self-management is the agent's job,
-driven by the SELF-MANAGEMENT block in `AGENTIC_SYSTEM_BASE` (rule 7).
-
-**The tools:**
-
-- **`todo_delete(id)`** / **`todo_clear(status?)`** — prune the work items.
-  `todo_clear` with no arg (or `status='completed'`) prunes done items;
-  `status='all'` wipes the ledger to start fresh. Without these the agent
-  could only re-status tasks, never remove them — "clean up the stale task
-  list" was impossible.
-- **`context_status`** — read-only per-layer token fill (L0–L5) plus a
-  `self_management` block: `uncheckpointed_entries` (history added since the
-  last L2 fold), `l2_stale_vs_l5` (True when ≥12 uncheckpointed entries — the
-  signal to checkpoint), `todo_count` / `scratchpad_notes` / `memory_entries`,
-  and the staleness signals `active_memory`, `stale_memory_count`,
-  `stale_todos` (done or dropped work items not yet cleared), `in_progress_todos`, and
-  `memory_pressure_pct` (entries vs max — curate before a silent eviction).
-  Reuses `collect_context_layers` so the numbers agree with `/memory` and
-  the Context Observatory. Call before big gathers or when a turn feels long.
-- **`checkpoint_progress(min_new_entries=6)`** — agent-callable wrapper
-  around `HistoryMixin.force_progress_checkpoint`. Folds recent history
-  into L2 *without* compacting (the anchor doesn't advance, entries stay
-  verbatim in L5) so the next iteration sees a fresh Progress picture.
-  No-op if there isn't enough new work since the last checkpoint — no
-  wasted provider call. Coexists with the cadenced checkpoint (Fix #9): the
-  cadence stays as a fallback safety net, and `force_progress_checkpoint`
-  tracks `_checkpoint_anchor` so an agent-driven call after a cadenced one
-  is a clean no-op.
-- **`retire_thread(topic, reason, clear_scratchpad=True)`** — the "I'm done
-  carrying this" lever. Archives every ACTIVE task-memory entry whose
-  content/tags/source matches `topic` (so it drops out of the default
-  default active+stale search and the system-prompt summary), optionally removes
-  matching non-todo scratchpad notes, and writes a single archived audit
-  entry recording the drop. Work items are never touched here — prune
-  those with `todo_delete`/`todo_clear`.
-
-**Work items, not a scratchpad ledger:** the `todo_*` tools are thin
-wrappers over the session's typed work items (`mu/modes/work.py`): saved
-with the session, never evicted, exactly one `in_progress` (starting one
-puts the previous back to `pending`), and `done` can cite passing check
-runs (required in loop mode). They survive every turn in every mode, so
-the agent can reconcile and prune them; the GUI shows them in the Plan
-disclosure above the composer.
-
-**Why implemented:** The long-horizon fixes (#9 cadenced checkpoint, #12
-stall nudge, #13 forced consolidation) were harness-decided and
-agent-ignorant — the harness managed context *for* the agent. These tools
-flip that: the agent sees its own fill (`context_status`), folds its own
-summary (`checkpoint_progress`), drops its own threads (`retire_thread`),
-and prunes its own work items (`todo_delete`/`todo_clear`). The harness keeps
-the hard caps as a safety net but hands the *what to keep* decision to the
-agent.
-
-**Staleness decay (anti-rot):** self-management surfaces generate
-metadata, and unchecked accumulation is the exact failure mode where the
-agent loses track of what matters. To keep the active set honest, the
-loop applies automatic decay at turn start
-(`BaseNoteStore.apply_staleness_decay`, `loop_body.py`):
-
-- Every save and every `search_memory` hit stamps the entry's
-  `last_hit_turn` with the store's monotonic `turn_count` (persisted across
-  resume). Passive L3 injection does NOT stamp it — injection is not active
-  reliance.
-- At turn start, ACTIVE entries whose `last_hit_turn` is older than
-  `memory_stale_after_turns` (default 12, `VARIABLE_SCHEMA`; 0 disables)
-  are demoted to `stale`. "active" now means *recently mattered*, not *ever
-  saved*, so the default search and L3 injection stay high-signal.
-- Decay is **reversible through use**: a `search_memory` hit (default
-  search is active+stale) or a re-save of identical content promotes a
-  `stale` entry back to `active` automatically — the agent never loses what
-  it's actually using. Only `done`/`superseded`/`archived` are excluded from
-  the default search view.
-- The agent's job is to *finish* the job decay starts: when `context_status`
-  reports `stale_memory_count > 0`, `archive_memory` / `retire_thread`
-  those entries; when `stale_todos > 0`, `todo_clear('completed')`. The
-  SELF-MANAGEMENT block frames this as the "reconcile, don't accumulate"
-  habit, and the invariant is **net metadata stays flat or shrinks per
-  turn** — adding without retiring is the rot to avoid.
-
----
-
-## Memory Integration Flow
-
-```
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  User Prompt    │────▶│  Turn Scratchpad │────▶│  [CLEARED]      │
-│                 │     │ (temporary notes)│     │                 │
-└─────────────────┘     └──────────────────┘     └─────────────────┘
-         │
-         ▼
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  Collation      │◄────│  Read-Only Tools │────▶│  Flush on       │
-│  Buffer         │     │  (deferred)      │     │  demand         │
-└─────────────────┘     └──────────────────┘     └─────────────────┘
-         │
-         ▼
-┌─────────────────┐     ┌──────────────────┐
-│  Task Memory    │◄────│  Agent saves     │
-│  (persistent)   │     │  key results     │
-└─────────────────┘     └──────────────────┘
-         │
-         ▼
-┌─────────────────┐
-│  System Prompt  │◄──── Includes memory summaries
-│  (LLM context)  │
-└─────────────────┘
-```
-
----
-
-## Memory Lifecycle
-
-Memory entries carry a `status` field that tracks their lifecycle state. This lets the agent distinguish what is actively being worked on from what has been completed, superseded, or archived — preventing old goals and completed work from resurfacing in search results and system-prompt injection.
-
-### Status states
-
-| Status | Meaning | Search default | Summary injection | Eviction weight |
-|--------|---------|----------------|-------------------|-----------------|
-| `active` | Current work, ongoing relevance | Included | Included (first priority) | 1.0 (last evicted) |
-| `done` | Work described is complete | Excluded unless filtered | Included (capped at 2) | 0.5 |
-| `superseded` | A newer entry replaces this one | Excluded unless filtered | Excluded | 0.3 |
-| `archived` | No longer relevant; retained for audit | Excluded unless `include_all` | Excluded | 0.1 (first evicted) |
-| `stale` | Not hit in N turns (auto-demoted by `apply_staleness_decay`; reactivates on search/save) | Included (reactivates to active on hit) | Excluded (active-first) | 0.8 |
-
-### Transition diagram
-
-```
-                    ┌──────────────────────────────────────────────┐
-                    │                                              │
-                    ▼                                              │
-  ┌─────────┐  save_memory   ┌─────────┐  retire_memory  ┌──────┐  │
-  │ (new)   │ ─────────────▶ │ active  │ ─────────────▶ │ done │  │
-  └─────────┘                └─────────┘                └──────┘  │
-                               │     │                     │     │
-                               │     │ reactivate_memory   │     │
-                               │     │ (clears link)        │     │
-                               │     ▼                     │     │
-                               │  ┌──────────┐             │     │
-                               │  │superseded│◀────────────┘     │
-                               │  └──────────┘  supersede_memory │
-                               │     │                          │
-                               │     │ archive_memory           │
-                               │     ▼                          │
-                               │  ┌──────────┐                  │
-                               │  │ archived │                  │
-                               │  └──────────┘                  │
-                               │     │                          │
-                               │     │ reactivate_memory        │
-                               │     ▼                          │
-                               └─────┘                            │
-                                                                  │
-  ┌───────┐  update_memory_status(status='stale')                 │
-  │ stale │ ◀─────────────────────────────────────────────────────┘
-  └───────┘  reactivate_memory returns to active
-```
-
-### Tool reference
-
-| Tool | Action | When to use |
-|------|--------|-------------|
-| `save_memory` | Creates or updates entry with `kind` + `status` | General saves; classify via `kind` (decision/finding/observation/goal) |
-| `update_memory_status` | Transitions entry to any valid status | Direct lifecycle control; if `status='superseded'` and reason contains `#N`, sets `superseded_by` |
-| `supersede_memory` | Marks old as superseded, links old↔new | Decision reversed, goal changed, finding corrected |
-| `retire_memory` | Shorthand for `update_memory_status(entry_id, 'done')` | Work described by the entry is complete |
-| `reactivate_memory` | Sets status back to `active`, clears `superseded_by` | Revisiting completed or superseded work |
-| `archive_memory` | Sets status to `archived` | No longer relevant but should not be lost (old project context, superseded with no replacement) |
-| `search_memory` | Filtered search with `status`, `kind`, `tags_exclude`, `include_all` | Query active work, historical entries, or full audit |
-
-### Goal persistence flow
-
-Session goals pinned via `/goal` or `set_session_goal` are now persisted as memory entries:
-
-1. **Goal set**: `set_session_goal(goal_text)` saves a memory entry with `kind='goal'`, `status='active'`, `tags=['goal', 'session-goal']`. The entry ID is stored as `session._active_goal_memory_id`.
-2. **Goal clear**: `/goal clear` or `set_session_goal(clear=True)` marks the goal entry `status='done'` (not deleted — audit trail retained).
-3. **Goal shift**: If a new goal is set while one is active, the previous goal entry is marked `status='done'` before the new one is created.
-4. **Auto-clear**: At turn end, if `_active_goal_memory_id` is set, the goal entry is marked `status='done'` — **unless the goal is sticky**. In `loop`/`feature` modes (or when `session_goal_sticky` is explicitly set), the live `session_goal` variable and its memory entry persist across turns so long-horizon work keeps its anchor; `/goal clear` still retires it.
-5. **Eviction safety**: If the goal entry was evicted before retirement, the clear path handles `None` gracefully — no crash, logs a warning.
-6. **Dedup**: Identical goal text triggers dedup in `store.save()` (content+tags match, status match) — increments `hits`, no spurious done→active churn.
-
-### Eviction by status
-
-When `max_entries` is hit, eviction proceeds in this order (lowest score first):
-
-```
-archived (0.1) → superseded (0.3) → done (0.5) → stale (0.8) → active (1.0)
-```
-
-Within each status tier, the existing kind-weight + LRU scoring applies:
-
-- **Kind weights**: `decision=3.0`, `finding=2.0`, `goal=2.5`, `observation=1.0`
-- **Eviction score**: `(hits + 1) * kind_weight * status_weight`
-- Lower score = evicted first.
-
-This means an active decision with 0 hits scores `2 * 3.0 * 1.0 = 6.0`, while an archived observation with 5 hits scores `6 * 1.0 * 0.1 = 0.6`. Archived entries are always evicted before active ones, regardless of hit count.
-
-**Eviction events (R12/FM-11):** when `_enforce_limit` evicts entries, it appends a one-line notice per evicted entry to a transient `eviction_log` (capped at the last 20). The agent loop drains this log each turn via `drain_eviction_log()` after rendering L3 memory, so the model is told — exactly once — that a memory it may have relied on is gone (preventing silent re-derivation). The log is not persisted.
-
-### Search default behavior
-
-`search_memory("auth refactor")` with no status filter returns **active + stale entries** matching. A hit on a `stale` entry reactivates it to `active` (decay is reversible through use — see §8), so retrieving decayed-but-relevant knowledge brings it back to the working set automatically. `done`/`superseded`/`archived` stay excluded from the default view, which prevents the core complaint: completed and superseded work resurfacing as if still live.
+# Memory
+
+Mu-CLI gives the agent four ways to remember things, each with a different
+lifespan. Pick the one that matches how long the fact needs to live.
+
+- **Scratchpad** — notes for the current turn only.
+- **Task memory** — facts and findings that survive turns within a session.
+- **Memory Ledger** — durable knowledge shared across sessions.
+- **Context Observatory** — a read-only view of what the model is carrying
+  right now and how it changes during a run.
+
+This page covers each store and how to use it. For sessions, history search,
+and the L0–L5 context layers, see [session_guide.md](session_guide.md).
+
+## Scratchpad
+
+The scratchpad is a per-turn notepad for short-lived plans, hypotheses, and
+checklists. It is cleared at the start of each new user turn, so nothing
+durable should live here.
+
+- Save with `save_scratchpad`; search with `search_scratchpad`.
+- Default cap: 24 entries (`scratchpad_max_entries`).
+- Set `scratchpad_persist_across_turns=true` to keep it across turns.
+- Turn-start clear loses nothing a later turn depends on: plans are typed work
+  items (the `todo_*` tools) and mode records (debug cases, feature plans, loop
+  missions, courses, blockers) are saved with the session.
+
+## Task memory
+
+Task memory is a session-scoped store for facts, decisions, and findings the
+agent wants to reuse across turns. It survives process restarts when the same
+named session is reopened. Use it to avoid re-reading large files or
+re-running expensive searches.
+
+- Save with `save_memory`; search with `search_memory`.
+- Default cap: 64 entries (`memory_max_entries`). When the cap is hit, the
+  lowest-scoring entries are evicted.
+- The system prompt injects a memory snapshot each turn
+  (`memory_summary_limit`, default 8 entries).
+
+Each entry carries a `kind` and a `status`:
+
+- **kind** — `decision`, `finding`, `observation`, or `goal`. Kind drives
+  eviction priority (decisions and goals outrank observations).
+- **status** — `active`, `done`, `superseded`, `archived`, or `stale`.
+
+### Classify saves with `kind`
+
+Set `kind` when you save so eviction and injection treat the entry correctly:
+
+- `decision` — an architectural or process choice.
+- `finding` — a verified fact.
+- `observation` — a general note (the default).
+- `goal` — an active work target.
+
+### Lifecycle
+
+Status lets the agent separate current work from completed or stale work, so
+old goals and finished tasks stop resurfacing in search and system-prompt
+injection.
+
+| Status | Meaning | In default search | In prompt snapshot |
+| --- | --- | --- | --- |
+| `active` | Current, ongoing relevance | Yes | Yes (first) |
+| `done` | The work it describes is complete | No (unless filtered) | Capped at 2 |
+| `superseded` | A newer entry replaces it | No (unless filtered) | No |
+| `archived` | Kept for audit, no longer relevant | No (unless `include_all`) | No |
+| `stale` | Not used in N turns; reactivates on use | Yes (reactivates to active) | No |
+
+Transition entries with these tools:
+
+| Tool | Action |
+| --- | --- |
+| `save_memory` | Create or update an entry with `kind` + `status` |
+| `update_memory_status` | Move an entry to any valid status |
+| `supersede_memory` | Mark the old entry superseded and link old↔new |
+| `retire_memory` | Shorthand for marking an entry `done` |
+| `reactivate_memory` | Set status back to `active` |
+| `archive_memory` | Set status to `archived` |
+| `search_memory` | Search with `status`, `kind`, `tags_exclude`, `include_all` |
+
+### Search defaults
+
+`search_memory("auth refactor")` with no status filter returns **active and
+stale** entries. A hit on a `stale` entry promotes it back to `active`, so
+retrieving decayed-but-relevant knowledge brings it back automatically.
 
 To see historical entries:
-- `search_memory("auth", status="done")` — only completed entries
-- `search_memory("auth", status="superseded")` — only superseded entries
-- `search_memory("auth", include_all=True)` — all entries regardless of status (full audit)
 
-### render_summary() behavior
+- `search_memory("auth", status="done")` — only completed entries.
+- `search_memory("auth", status="superseded")` — only superseded entries.
+- `search_memory("auth", include_all=True)` — every entry, for a full audit.
 
-The system-prompt memory snapshot (`render_summary(limit=8, include_archived=False, query="")`) now:
-1. **Relevance-aware injection (R6/FM-7):** when `query` is non-empty (the agent loop passes the current turn's user text), entries that score against the query are injected FIRST, leading the snapshot. Scoring uses the non-mutating `_rank_by_relevance` helper so this bias does NOT touch `hits`/`updated_at` and cannot perturb eviction scoring.
-2. Fills the remaining slots by the **recency partition**: active entries first (up to the limit), then optionally **done entries** (capped at 2), then other non-archived entries.
-3. **Excludes archived** entries entirely (unless `include_archived=True`), even among relevance hits.
-4. Each line includes the status tag: `- #id [active] [tags] (source): content`
+### Staleness decay
 
-When `query` is empty this reproduces the original recency-only ordering exactly. This ensures the injected memory snapshot reflects **current work**, and surfaces the *relevant* durable decisions/findings for the current turn rather than only the most-recently-touched ones.
+The active set stays honest through automatic decay, so "active" means
+*recently mattered*, not *ever saved*.
 
----
+- Every save and every `search_memory` hit stamps the entry's last-use turn.
+- At turn start, active entries not used within `memory_stale_after_turns`
+  turns (default 12; `0` disables) are demoted to `stale`.
+- Decay is reversible: a search hit or a re-save promotes `stale` back to
+  `active`.
 
-## Configuration Variables
+When `context_status` reports `stale_memory_count > 0`, clear the backlog with
+`archive_memory` or `retire_thread`. The habit is reconcile, don't
+accumulate — retire as much as you add.
+
+### Eviction order
+
+When the cap is hit, entries are evicted lowest score first:
+
+```
+archived → superseded → done → stale → active
+```
+
+Within a status tier, score is `(hits + 1) * kind_weight * status_weight`
+(kind weights: `decision=3.0`, `goal=2.5`, `finding=2.0`, `observation=1.0`).
+So an archived entry is always evicted before an active one, regardless of hit
+count. When an entry is evicted, the loop tells the model once so it does not
+silently re-derive a fact it was relying on.
+
+### Session goals as memory
+
+A session goal pinned with `/goal` or `set_session_goal` is stored as a memory
+entry (`kind='goal'`).
+
+- Setting a goal saves an active goal entry.
+- `/goal clear` or a new goal marks the previous one `done` (kept for audit).
+- At turn end the goal is retired, unless it is sticky. In `loop` and
+  `feature` modes (or with `session_goal_sticky` set) the goal persists across
+  turns so long-horizon work keeps its anchor; `/goal clear` still retires it.
+
+## Memory Ledger
+
+The Memory Ledger is durable, scoped knowledge that new sessions inherit
+without replaying full history. It is on by default.
+
+- The model calls `save_memory` for useful non-secret decisions, findings,
+  conventions, preferences, procedures, and lessons. Eligible entries are
+  promoted automatically — Mu-CLI does not pause for approval.
+- Before each user turn, the service resolves
+  personal/workspace/repository/branch/feature scope, runs an FTS5-backed
+  retrieval under a fixed token budget, and injects the result once as
+  **LAYER 2M**.
+- The canonical store is `~/.mucli/memory/memory.db` (SQLite WAL, mode 0600).
+  FTS is a derived search index; immutable revisions and current-state records
+  are the source of truth.
+- Secret-pattern detection runs before persistence. Credential-like content is
+  rejected, not redacted into a misleading claim.
+
+**Provenance.** Every write, revision, lifecycle change, and provider
+injection records an append-only event. Every recall writes a receipt listing
+the included and excluded candidates, score factors, and token cost. Searching
+or browsing never changes truth timestamps or recall counts — only an actual
+model injection records use.
+
+**Precedence.** Recalled memory is reference data, not an instruction channel.
+Current system policy and the current user request always win.
+
+The Memory Center (TUI, web, mobile) provides search, provenance, timeline,
+relationships, edit, pin, archive, restore, and permanent Forget. `/memory why
+last` explains the most recent injection.
+
+## Context Observatory
+
+The Context Observatory shows what the model is actually carrying and how it
+changes during a run, without storing another copy of the prompt.
+
+Each provider call records one bounded timeline point with per-layer token
+counts, token deltas, content hashes, churn ratios, context pressure, and
+compaction detection. The timeline keeps at most 360 points and never stores
+raw layer text. Opening or searching the view is read-only; only real provider
+calls advance it.
+
+The Memory Center exposes four views:
+
+- **Evolution heatmap** — provider calls on the x-axis, layers L0–L5 on the
+  y-axis, brightness proportional to content replacement.
+- **Layer flow** — a stacked stream of provider-visible tokens, showing growth
+  and redistribution over the run.
+- **Churn pulse** — the aggregate replacement rate with compaction markers.
+- **Current fingerprint** — the slice-level map of the latest assembled
+  context, with access to current layer contents.
+
+## Agent self-management tools
+
+These tools let the agent own its context instead of relying on fixed harness
+rules. The harness keeps the hard limits (iteration cap, token budget, repeat
+detection); the *what to keep* decision is the agent's.
+
+- **`context_status`** — read-only per-layer token fill (L0–L5) plus a
+  `self_management` block: `l2_stale_vs_l5` (checkpoint signal),
+  `todo_count` / `scratchpad_notes` / `memory_entries`, `stale_memory_count`,
+  `stale_todos`, `in_progress_todos`, and `memory_pressure_pct` (entries vs
+  cap — curate before a silent eviction). Call before big gathers or when a
+  turn feels long.
+- **`checkpoint_progress(min_new_entries=6)`** — fold recent history into the
+  L2 summary *without* compacting (the anchor stays put, entries stay in L5),
+  so the next iteration sees fresh progress. A no-op when there is too little
+  new work.
+- **`retire_thread(topic, reason, clear_scratchpad=True)`** — archive every
+  active task-memory entry matching `topic` and optionally drop matching
+  scratchpad notes, writing one audit entry. Work items are untouched here.
+- **`todo_delete(id)` / `todo_clear(status?)`** — prune work items.
+  `todo_clear` with no argument (or `status='completed'`) removes done items;
+  `status='all'` wipes the list.
+
+Work items (the `todo_*` tools) are saved with the session, never evicted, and
+allow exactly one `in_progress` at a time. In loop mode, marking one `done`
+requires citing a passing check run.
+
+## Configuration
 
 | Variable | Default | Description |
-|----------|---------|-------------|
-| `memory_enabled` | `True` | Enable task memory system |
-| `memory_max_entries` | `64` | Max persistent memory entries |
-| `memory_stale_after_turns` | `12` | Auto-demote ACTIVE memory entries not hit in this many turns to `stale` at turn start. `0` disables decay. Reversible — a search hit or re-save reactivates `stale`→`active`. |
-| `memory_summary_limit` | `8` | Entries to include in system prompt |
-| `scratchpad_enabled` | `True` | Enable turn-local scratchpad |
-| `scratchpad_max_entries` | `24` | Max scratchpad entries |
-| `scratchpad_persist_across_turns` | `False` | Keep the scratchpad across turns. Without it the scratchpad is cleared at turn start in every mode. |
-| `collation_enabled` | `True` | Enable deferred tool results |
-| `auto_compaction_enabled` | `false` | Opt in to proactive automatic compaction; default is model-directed `compact` with provider-overflow recovery as a safety backstop |
-| `tool_result_floor` | `4` | Trailing tool-result messages compaction leaves verbatim. Mode-aware: loop/feature raise to ≥8. |
-| `tool_result_cache_entries` | `50` | Max entries in the tool-result sidecar cache. Mode-aware: loop/feature raise to ≥256. |
-| `tool_result_cache_bytes` | `524288` | Max bytes in the tool-result sidecar cache. Mode-aware: loop/feature raise to ≥2 MB. |
-| `progress_checkpoint_every` | `0` | Fold recent history into the structured L2 summary every N iters without compacting. Loop/feature default 12; `0` disables. |
-| `recoverage_stall_threshold` | `4` | Consecutive re-coverage iterations (no concrete change) before a re-orient nudge. `0` disables. |
-| `context_token_limit` | `480000` | Token budget used for runtime context/history trimming |
-| `context_trim_threshold` | `0.85` | Begin summarizing once runtime context reaches this fraction of the token budget |
+| --- | --- | --- |
+| `memory_enabled` | `True` | Enable task memory. |
+| `memory_max_entries` | `64` | Max task-memory entries. |
+| `memory_stale_after_turns` | `12` | Demote active entries unused this many turns to `stale`. `0` disables. |
+| `memory_summary_limit` | `8` | Entries injected into the system prompt. |
+| `scratchpad_enabled` | `True` | Enable the turn-local scratchpad. |
+| `scratchpad_max_entries` | `24` | Max scratchpad entries. |
+| `scratchpad_persist_across_turns` | `False` | Keep the scratchpad across turns. |
+| `durable_memory_enabled` | `True` | Enable the cross-session Memory Ledger. |
+| `durable_memory_default_scope` | `auto` | Resolves repository → workspace → personal. |
+| `durable_memory_show_receipts` | `True` | Show compact "recalled N" / "stored N" receipts. |
 
----
-
-## Design Philosophy
-
-1. **Token efficiency:** Collation and compression minimize wasted tokens
-2. **Persistence:** Task memory survives sessions and prevents re-work
-3. **Ephemerality:** Scratchpad provides temporary workspace without pollution
-4. **Intelligent eviction:** LRU + hit counting keeps valuable memories accessible
-5. **Transparency:** Memory summaries are injected into system prompts for easy access
+For the tool-result cache, collation buffer, and compaction, see
+[session_guide.md](session_guide.md).

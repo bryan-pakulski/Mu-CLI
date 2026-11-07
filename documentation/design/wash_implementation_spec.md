@@ -22,7 +22,7 @@ TUI (`mu/container/tui.py`).
    component kit, and one terminal theme:
    - web: `app.css` → `product.css` → `crystal.css` → `clarity.css` →
      `refinement.css` → `conversation.css` → `theme.css`
-   - mobile: legacy primitives plus planos
+   - mobile: legacy primitives plus a second job kit
    - terminal: 8 consoles and 5 style dicts
 3. Ship the Wash look: Paper and Dusk themes, pigments, watercolour
    atmosphere, Inter and JetBrains Mono, pill actions, and the signature
@@ -98,7 +98,7 @@ TUI (`mu/container/tui.py`).
   (for example `textDim`, `textSoft`, `muted` and `textSecondary`).
 - **Two component kits:**
   - legacy `Button`/`Card`/`Badge`/`BottomSheet`/`SafeAreaModal`
-  - `planos.tsx` (`PlanosButton`/`Panel`/`Pill`/…)
+  - the job kit (its own `Button`/`Panel`/`Pill`/…)
 
   Usage is split roughly 60/40.
 - **Dead code:**
@@ -582,13 +582,13 @@ Interaction rules:
 **M2 — Kit unification.**
 
 - Build `src/ui/`. Migrate every screen off the legacy primitives and
-  `planos.tsx`, then delete them.
+  the job kit, then delete them.
 - Delete the dead screens and components listed in §2.2, after confirming no
   imports with `tsc --noEmit` and jest.
 - Fix the sub-44dp targets (copy button gets an `accessibilityLabel`).
 - B6: wire the "Always allow" checkbox into `remember`, and remove the
   duplicate "Always allow" button (one control, one meaning).
-- **Acceptance:** `grep -r "planos\|TouchableOpacity" src/` returns only
+- **Acceptance:** `grep -r "TouchableOpacity" src/` returns only
   `src/ui` internals. `testID`s are unchanged.
 
 **M3 — Navigation and signature patterns.**

@@ -566,7 +566,7 @@ async def build_toolchain(payload: Dict[str, Any]):
 
 @router.get("/setup")
 def get_setup_vm(recheck: bool = False):
-    """Guided setup checklist (planos-style): live step states, the actions that fix each step and
+    """Guided setup checklist: live step states, the actions that fix each step and
     the log of the running setup job. The first call checks every step."""
     from mu.jobs.setup import get_setup
     setup = get_setup()

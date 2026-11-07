@@ -1,4 +1,4 @@
-"""Per-repository toolchain images (planos' per-repo ``image``).
+"""Per-repository toolchain images (each repository's ``image``).
 
 Settings → Toolchains maps a repository to a *base* image that already has the project's
 toolchain (often the project's own builder/CI image). mucli derives a sandbox image from it

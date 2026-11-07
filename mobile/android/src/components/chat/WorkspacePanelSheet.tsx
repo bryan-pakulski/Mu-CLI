@@ -1,5 +1,5 @@
 // The workspace panel (the web's ⋯ panels beside the chat; mobile_parity.md §3 Chat): the active
-// mode's panel first, then the session's Context, Files, Session files, Skills, System prompts and
+// mode's panel first, then the session's Context, Workspace, Session files, Skills, System prompts and
 // agent conversations, then every mode panel. Each opens as a pushed screen.
 
 import React from 'react';
@@ -9,7 +9,7 @@ import { BoardSection, Row } from '../../ui/Mu';
 import { Text } from '../../ui/Text';
 import { SlidePanel, type SlidePanelHandle } from '../SlidePanel';
 
-export type PanelRoute = 'Teacher' | 'Feature' | 'Research' | 'Security' | 'Loop' | 'Debug' | 'Memory' | 'Files' | 'Artifacts' | 'Skills' | 'SystemPrompts' | 'Threads' | 'Modes';
+export type PanelRoute = 'Teacher' | 'Feature' | 'Research' | 'Security' | 'Loop' | 'Debug' | 'Memory' | 'CodeWorkspace' | 'Artifacts' | 'Skills' | 'SystemPrompts' | 'Threads' | 'Modes';
 
 export const MODE_PANELS: Array<{ mode: string; route: PanelRoute; title: string; sub: string }> = [
   { mode: 'feature', route: 'Feature', title: 'Feature plans', sub: 'Phases, tasks and progress' },
@@ -22,7 +22,7 @@ export const MODE_PANELS: Array<{ mode: string; route: PanelRoute; title: string
 
 export const WORKSPACE_PANELS: Array<{ route: PanelRoute; title: string; sub: string }> = [
   { route: 'Memory', title: 'Context', sub: 'Layers, memory and what the model sees' },
-  { route: 'Files', title: 'Files', sub: 'Read, edit and create workspace files' },
+  { route: 'CodeWorkspace', title: 'Workspace', sub: 'Changes, commit history, files, notes and the feature board' },
   { route: 'Artifacts', title: 'Session files', sub: 'Visualizations, model artifacts and uploads' },
   { route: 'Skills', title: 'Skills', sub: 'Skills available to this session' },
   { route: 'SystemPrompts', title: 'System prompts', sub: 'The prompts and your overrides' },

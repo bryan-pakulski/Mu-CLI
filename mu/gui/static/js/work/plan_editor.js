@@ -58,7 +58,7 @@
         template.content.querySelectorAll('code').forEach(el => { el.textContent = el.textContent.replace(/&(?:lt|gt|quot|#0?39|amp);/g, m => entities[m]); });
         return template.innerHTML;
     }
-    /* planos plan editing: markdown with a live side-by-side preview (structured rows as an
+    /* Plan editing: markdown with a live side-by-side preview (structured rows as an
      * alternative view of the same document), Cancel / Save plan, ctrl+s, 5 s autosave of drafts.
      * Approve and re-plan live in the job's action bar; approving is blocked while edits are unsaved. */
     function mount(container, plan, actions, send, onSaved = () => {}, { onDirty = () => {}, onCancel = () => {} } = {}) {

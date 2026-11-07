@@ -289,7 +289,8 @@ Must prove:
 | File | Tests | Time | What it covers |
 |---|---|---|---|
 | `test_device_pairing.py` | 26 | 3.4 s | Device pairing: the store, lockouts, the gate, browser pairing page and cookie, CSRF, revocation |
-| `test_gui_files.py` | 32 | 0.3 s | GUI Files panel — workspace explorer + editor backend |
+| `test_gui_files.py` | 27 | 0.3 s | Workspace panel file explorer + editor backend (`/api/files`) |
+| `test_gui_workspace_code.py` | 16 | 1.6 s | Workspace panel: git changes, one file's diff (changed files only), history, commit detail, `@commit:` chat refs, notes, feature board (`/api/code`) |
 | `test_gui_webui_coalescing.py` | 9 | 0.0 s | GUI WebUI delta coalescing |
 | `test_mode_state_api.py` | 6 | 1.2 s | Mode routers on the shared shell: session-scoped records, user actions through the engines (mission, blockers, work items) |
 | `test_research_state_api.py` | 1 | 0.1 s | GET /api/research/state serves the named session's questions, claims, sources and matrix |

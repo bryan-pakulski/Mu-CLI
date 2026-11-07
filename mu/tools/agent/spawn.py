@@ -195,7 +195,7 @@ def spawn_agent(args: Dict[str, Any], context) -> Dict[str, Any]:
 
     from mu.agent.lifecycle import SubagentLifecycleManager
     from mu.session.session import Session, SessionManager
-    from mu.threads.model import new_child_thread_meta
+    from mu.threads.model import SUBAGENT_SESSION_PREFIX, new_child_thread_meta
     from mu.ui.subagent import SubagentUI
 
     parent.variables["session_role"] = "parent"
@@ -261,7 +261,7 @@ def spawn_agent(args: Dict[str, Any], context) -> Dict[str, Any]:
         # shared '__subagent__' name makes independent workers compete for
         # one turn lease before they can reach the provider. Allocate once
         # per specialist; the reuse path retains this identity and context.
-        child_sm = SessionManager(session_name=f"__subagent__{uuid.uuid4().hex}")
+        child_sm = SessionManager(session_name=f"{SUBAGENT_SESSION_PREFIX}{uuid.uuid4().hex}")
         # Keep siblings in their parent's journal so distinct identities do
         # not bypass workspace path ownership or thread coordination.
         child_sm.thread_meta = new_child_thread_meta(parent.thread_meta, title=title)

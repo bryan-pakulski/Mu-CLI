@@ -118,6 +118,10 @@
         opacity: 1;
         translate: none;
     }
+    /* Zen (Workspace): the chat narrows to a side column and the workspace takes the stage. */
+    .w-chat.is-zen.has-panel:not(.panel-hidden) .w-chat__stage { flex: 1 1 auto; flex-basis: 72vw; max-width: none; }
+    .w-chat.is-zen.has-panel:not(.panel-hidden) .w-chat__column { flex: 0 0 clamp(300px, 26vw, 420px); }
+    .w-chat.is-zen.has-panel:not(.panel-hidden) .w-chat__resize { display: none; }
     @starting-style {
         .w-chat.has-panel:not(.panel-hidden) .w-chat__stage { flex-basis: 0; opacity: 0; translate: var(--wash-space-5) 0; }
     }
@@ -737,8 +741,17 @@
     .w-sessions__filter:focus-visible { outline: none; box-shadow: none; border-bottom-color: var(--mu-accent-ink, var(--wash-accent-ink)); }
     .w-sessions__filter::placeholder { color: var(--wash-ink-3); }
 
-    /* Narrow views: the list pane is an overlay opened from the session header. */
+    /* Wide views: the session header's Sessions button collapses the list pane (remembered). */
     .w-chathead__sessions { display: none; }
+    html[data-embed] .w-chathead__sessions { display: inline-flex; color: var(--wash-ink-3); }
+    @media (width >= 840px) {
+        html[data-embed][data-viewside="collapsed"] .w-shell:has(> .mu-viewside) {
+            grid-template-columns: minmax(0, 1fr);
+            grid-template-areas: "stage";
+        }
+        html[data-embed][data-viewside="collapsed"] body.chat-body .w-shell > .mu-viewside { display: none; }
+    }
+    /* Narrow views: the list pane is an overlay opened from the session header. */
     @media (width < 840px) {
         html[data-embed] .w-chathead__sessions { display: inline-flex; color: var(--wash-ink-3); }
         /* The shell's navigation button floats over the view's top-left corner. */

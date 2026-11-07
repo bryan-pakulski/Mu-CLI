@@ -19,6 +19,7 @@ import { useCommandCompletion, type CompletionItem } from '../hooks/useCommandCo
 import { useMotionPreference } from '../hooks/useMotionPreference';
 import { useConnectionStore } from '../store/connection';
 import { useActivePrompt, usePromptStore, type ResolvedEntry } from '../store/prompts';
+import { mergeDraft, useComposerDraft } from '../store/composerDraft';
 import { useTheme } from '../theme/ThemeContext';
 import { easings, motion, radii, spacing } from '../theme/tokens';
 import { ArtifactStrip } from '../components/ArtifactStrip';
@@ -143,6 +144,14 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
     return () => setChatVisible(false);
   }, [focused, setChatVisible]);
   useEffect(() => { setLastMessageId(messages.length ? messages[messages.length - 1].id : null); }, [messages, setLastMessageId]);
+  // Text handed over by another screen (Workspace → Ask in chat) lands in the composer.
+  const pendingDraft = useComposerDraft(s => s.draft);
+  const takeDraft = useComposerDraft(s => s.take);
+  useEffect(() => {
+    if (!focused || pendingDraft === null) return;
+    const draft = takeDraft();
+    if (draft) setInput(current => mergeDraft(current, draft));
+  }, [focused, pendingDraft, takeDraft]);
 
   // Resolved prompts (approvals, answers) are part of the work: each joins the activity row of
   // the exchange it was answered in, so they never pile up under the latest answer.

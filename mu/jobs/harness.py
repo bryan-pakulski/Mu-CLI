@@ -3,8 +3,8 @@
 Design: ``documentation/plans/agent_harnesses.md``. A job picks the agent per agent stage
 (``execution.stage_agents[stage] = {"agent", "model", "effort"}``); unset stages fall back to
 Settings → Agent harnesses. This module is host-side: it resolves the agent and model, finds the
-CLI binaries, resolves the credential that will be copied into the stage sandbox (planos-style:
-exactly one per harness) and reports setup status.
+CLI binaries, resolves the credential that will be copied into the stage sandbox (exactly
+one per harness) and reports setup status.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ STAGES = ("plan", "implement", "review")
 MODEL_RE = re.compile(r"[\w.:/@+-]{0,120}")
 EFFORTS = ("", "none", "minimal", "low", "medium", "high", "xhigh", "max")
 
-# planos defaults: review deliberately uses a different model from implement.
+# Defaults: review deliberately uses a different model from implement.
 DEFAULT_MODELS = {
     "claude": {"plan": "claude-opus-5-5", "implement": "claude-sonnet-5-5", "review": "claude-opus-5-5"},
     "codex": {"plan": "", "implement": "", "review": ""},  # "" = Codex's configured default
@@ -162,7 +162,7 @@ def binary_kind(path: Optional[str]) -> str:
     return "glibc" if b"/lib64/ld-linux" in data or b"ld-linux-x86-64" in data else "static"
 
 
-# ------------------------------------------------------------------ secrets (planos secrets.env)
+# ------------------------------------------------------------------ secrets (secrets.env)
 
 
 def secrets_path() -> str:
@@ -236,7 +236,7 @@ def _codex_home() -> str:
 
 
 def credentials(agent: str, settings: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """The one credential copied into the stage sandbox for ``agent`` (planos order), or None.
+    """The one credential copied into the stage sandbox for ``agent`` (in priority order), or None.
 
     ``{"kind", "source", "env": {NAME: value}, "files": {relative path: content},
     "expires_at": epoch|None, "warning": str}``."""

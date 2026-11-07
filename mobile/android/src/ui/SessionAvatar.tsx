@@ -12,7 +12,7 @@ import { Icon, type IconName } from './Icon';
 export const AVATAR_PIGMENTS: readonly PigmentName[] = ['lagoon', 'meadow', 'sun', 'apricot', 'rose', 'lilac', 'sky', 'plum'];
 const BADGE: Record<string, IconName> = { workspace: 'folder', container: 'box', chat: 'message-circle' };
 
-/** "Harvest-House" → "HH", "rsq-cloud" → "RC", "codex" → "Co", "myApp" → "MA". */
+/** "Harvest-House" → "HH", "acme-cloud" → "AC", "codex" → "Co", "myApp" → "MA". */
 export function sessionMonogram(name: string): string {
   const words = String(name || '').trim().replace(/([a-z])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).filter(Boolean);
   if (!words.length) return '?';

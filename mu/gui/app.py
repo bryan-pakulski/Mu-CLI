@@ -36,6 +36,7 @@ from .routers import (
     devices as devices_router,
     feature as feature_router,
     files as files_router,
+    workspace_code as workspace_code_router,
     inspector,
     jobs as jobs_router,
     jobs_v2 as jobs_v2_router,
@@ -235,6 +236,7 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
     app.include_router(memory_router.router, prefix="/api/memory", tags=["memory"])
     app.include_router(memories_router.router, prefix="/api/v1", tags=["memory-ledger"])
     app.include_router(files_router.router, prefix="/api/files", tags=["files"])
+    app.include_router(workspace_code_router.router, prefix="/api/code", tags=["workspace"])
     app.include_router(skills_router.router, prefix="/api/skills", tags=["skills"])
     app.include_router(audio_router.router, prefix="/api/audio", tags=["audio"])
     traces_router._install_trace_gzip(app)

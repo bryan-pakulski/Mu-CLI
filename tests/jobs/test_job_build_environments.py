@@ -44,23 +44,23 @@ def save_session(home, name, container):
 
 
 def test_precedence_job_then_repo_then_session_then_settings_then_default(home):
-    repo = home / "rsq-cloud"
+    repo = home / "acme-cloud"
     repo.mkdir()
-    save_session(home, "rsq", "mucli-rust-build")
+    save_session(home, "acme", "mucli-rust-build")
     from mu.jobs.job_settings import save_settings
     save_settings({"sandbox": {"toolchains": [{"repository": str(repo), "base_image": "rust:1.89"}]}})
-    write_toml(repo, '[[environments]]\nname = "node-build"\npaths = ["resq-frontend"]\n')
+    write_toml(repo, '[[environments]]\nname = "node-build"\npaths = ["web-frontend"]\n')
 
-    assert resolve_bindings(job(repo, {"environments": ["template:trt:inference-backend-rs"]}, origin_session="rsq"))[1] == "job"
-    bindings, source = resolve_bindings(job(repo, origin_session="rsq"))
-    assert source == "repo" and bindings[0].ref == "node-build" and bindings[0].paths == ("resq-frontend",)
+    assert resolve_bindings(job(repo, {"environments": ["template:trt:inference-backend-rs"]}, origin_session="acme"))[1] == "job"
+    bindings, source = resolve_bindings(job(repo, origin_session="acme"))
+    assert source == "repo" and bindings[0].ref == "node-build" and bindings[0].paths == ("web-frontend",)
     (repo / ".mucli" / "jobs.toml").unlink()
-    bindings, source = resolve_bindings(job(repo, origin_session="rsq"))
+    bindings, source = resolve_bindings(job(repo, origin_session="acme"))
     assert source == "session" and bindings == [Binding("rust-build", "environment", "mucli-rust-build")]
     save_settings({"environments": {"use_session_environment": False}})
-    assert resolve_bindings(job(repo, origin_session="rsq"))[1] == "settings"
+    assert resolve_bindings(job(repo, origin_session="acme"))[1] == "settings"
     save_settings({"sandbox": {"toolchains": None}})
-    assert resolve_bindings(job(repo, origin_session="rsq")) == ([], "default")
+    assert resolve_bindings(job(repo, origin_session="acme")) == ([], "default")
 
 
 def test_jobs_toml_environments_parse_all_fields(home):
@@ -69,12 +69,12 @@ def test_jobs_toml_environments_parse_all_fields(home):
     write_toml(repo, """
 [[environments]]
 name = "rust-build"
-paths = ["resq-backend", "./stream-processor-rs/", "resqvision-core"]
+paths = ["api-server", "./stream-processor-rs/", "shared-core"]
 primary = true
 
 [[environments]]
 name = "image:node:22-bookworm"
-paths = ["resq-frontend"]
+paths = ["web-frontend"]
 
 [[environments]]
 name = "template:compose-it"
@@ -86,7 +86,7 @@ preload_images = ["postgres:16"]
     bindings, source = resolve_bindings(job(repo))
     assert source == "repo"
     rust, node, compose = bindings
-    assert rust.paths == ("resq-backend", "stream-processor-rs", "resqvision-core") and rust.primary
+    assert rust.paths == ("api-server", "stream-processor-rs", "shared-core") and rust.primary
     assert (node.name, node.source, node.ref) == ("node", "image", "node:22-bookworm")
     assert (compose.source, compose.paths, compose.docker, compose.gpus, compose.preload_images) == \
         ("template", (), True, "device=0,1", ("postgres:16",))
@@ -108,8 +108,8 @@ def test_invalid_bindings_are_rejected(home):
 
 
 def test_cli_specs(home):
-    assert parse_spec("rust-build:resq-backend,stream-processor-rs") == Binding(
-        "rust-build", "environment", "rust-build", ("resq-backend", "stream-processor-rs"))
+    assert parse_spec("rust-build:api-server,stream-processor-rs") == Binding(
+        "rust-build", "environment", "rust-build", ("api-server", "stream-processor-rs"))
     assert parse_spec("compose-it:.:docker").docker and parse_spec("compose-it:.:docker").paths == ()
     image = parse_spec("image:rust:1.89-bookworm:paths=backend:primary")
     assert (image.source, image.ref, image.paths, image.primary) == ("image", "rust:1.89-bookworm", ("backend",), True)
@@ -122,40 +122,40 @@ def test_cli_specs(home):
 # ------------------------------------------------------------------ selection
 
 
-BINDINGS = [{"name": "rust-build", "paths": ["resq-backend", "stream-processor-rs"]},
-            {"name": "node-build", "paths": ["resq-frontend"]},
+BINDINGS = [{"name": "rust-build", "paths": ["api-server", "stream-processor-rs"]},
+            {"name": "node-build", "paths": ["web-frontend"]},
             {"name": "compose-it", "paths": []}]
 
 
 def test_binding_for_path_prefers_longest_root_then_whole_repo():
-    assert binding_for_path(BINDINGS, "resq-frontend/src/app.ts")["name"] == "node-build"
+    assert binding_for_path(BINDINGS, "web-frontend/src/app.ts")["name"] == "node-build"
     assert binding_for_path(BINDINGS, "stream-processor-rs")["name"] == "rust-build"
     assert binding_for_path(BINDINGS, "docs/readme.md")["name"] == "compose-it"
-    assert binding_for_path(BINDINGS, "resq-frontend-old/x", fallback=False) is None
+    assert binding_for_path(BINDINGS, "web-frontend-old/x", fallback=False) is None
 
 
 def test_primary_binding_marked_or_most_planned_files():
-    assert primary_binding(BINDINGS, ["resq-frontend/a.ts", "resq-frontend/b.ts", "resq-backend/x.rs"])["name"] == "node-build"
+    assert primary_binding(BINDINGS, ["web-frontend/a.ts", "web-frontend/b.ts", "api-server/x.rs"])["name"] == "node-build"
     assert primary_binding(BINDINGS, [])["name"] == "compose-it"  # no plan yet: the whole-repo binding
     marked = [dict(BINDINGS[0]), dict(BINDINGS[1], primary=True)]
-    assert primary_binding(marked, ["resq-backend/x.rs"])["name"] == "node-build"
+    assert primary_binding(marked, ["api-server/x.rs"])["name"] == "node-build"
     assert primary_binding([], []) is None
 
 
 def test_suite_binding_by_env_cwd_command_path_then_primary():
     assert binding_for_suite(BINDINGS, Suite("fe", "npm test", env="node-build"))["name"] == "node-build"
     assert binding_for_suite(BINDINGS, Suite("rs", "cargo test", cwd="stream-processor-rs"))["name"] == "rust-build"
-    assert binding_for_suite(BINDINGS, Suite("rs", "cargo test --manifest-path=resq-backend/Cargo.toml"))["name"] == "rust-build"
-    assert binding_for_suite(BINDINGS, Suite("it", "pytest -q"), ["resq-frontend/x"])["name"] == "node-build"
+    assert binding_for_suite(BINDINGS, Suite("rs", "cargo test --manifest-path=api-server/Cargo.toml"))["name"] == "rust-build"
+    assert binding_for_suite(BINDINGS, Suite("it", "pytest -q"), ["web-frontend/x"])["name"] == "node-build"
     with pytest.raises(ValueError, match="names build environment `nope`"):
         binding_for_suite(BINDINGS, Suite("x", "make", env="nope"))
 
 
 def test_plan_checks_carry_env_and_cwd():
     from mu.jobs.core.plan_doc import PlanDoc
-    doc = PlanDoc.parse("## Checks\n- suite: fe   env: node-build   cwd: resq-frontend   cmd: npm test\n- suite: unit   cmd: pytest -q\n")
+    doc = PlanDoc.parse("## Checks\n- suite: fe   env: node-build   cwd: web-frontend   cmd: npm test\n- suite: unit   cmd: pytest -q\n")
     assert [(c.suite, c.env, c.cwd, c.cmd) for c in doc.checks] == [
-        ("fe", "node-build", "resq-frontend", "npm test"), ("unit", "", "", "pytest -q")]
+        ("fe", "node-build", "web-frontend", "npm test"), ("unit", "", "", "pytest -q")]
     assert PlanDoc.parse(doc.render()).checks == doc.checks
 
 
@@ -434,7 +434,7 @@ def proxy_ctx(tmp_path, gpus=""):
     if not (worktree / "escape").is_symlink():
         (worktree / "escape").symlink_to("/etc")
     return ProxyContext(job_id="job1", worktree=str(worktree), cache_dir=str(cache), gpus=gpus,
-                        egress=("registry-1.docker.io", "git.resqvision-util.com.au"),
+                        egress=("registry-1.docker.io", "git.example.com"),
                         owned=lambda ref: ref == "mine")
 
 
@@ -475,9 +475,9 @@ def test_proxy_denies_devices_namespaces_and_foreign_containers(tmp_path):
 def test_proxy_pulls_only_allowlisted_registries(tmp_path):
     from mu.jobs.sandbox.docker_proxy import decide, registry_of
     ctx = proxy_ctx(tmp_path)
-    assert registry_of("postgres") == "docker.io" and registry_of("git.resqvision-util.com.au/x/y") == "git.resqvision-util.com.au"
+    assert registry_of("postgres") == "docker.io" and registry_of("git.example.com/x/y") == "git.example.com"
     assert decide("POST", "/images/create", {"fromImage": ["postgres"], "tag": ["16"]}, None, ctx).pull == "postgres:16"
-    assert decide("POST", "/images/create", {"fromImage": ["git.resqvision-util.com.au/rsq/app"]}, None, ctx).allow
+    assert decide("POST", "/images/create", {"fromImage": ["git.example.com/acme/app"]}, None, ctx).allow
     denied = decide("POST", "/images/create", {"fromImage": ["ghcr.io/x/y"]}, None, ctx)
     assert not denied.allow and "egress allowlist" in denied.reason
     assert not decide("POST", "/images/create", {"fromSrc": ["http://evil/x.tar"]}, None, ctx).allow
@@ -512,9 +512,9 @@ def test_environment_commands_and_actions(home, monkeypatch):
     assert actions["setEnvironments"].dialog == "environments" and actions["setEnvironments"].hidden
 
     result = dispatch(service, {"type": "setEnvironments", "job_id": row.id,
-                                "args": {"environments": ["rust-build:resq-backend", "image:node:22:paths=resq-frontend"]}})
+                                "args": {"environments": ["rust-build:api-server", "image:node:22:paths=web-frontend"]}})
     assert [b["name"] for b in result.data["environments"]["bindings"]] == ["rust-build", "node"]
-    assert service.get(row.id).execution["environments"][0]["paths"] == ["resq-backend"]
+    assert service.get(row.id).execution["environments"][0]["paths"] == ["api-server"]
     with pytest.raises(CommandError):
         dispatch(service, {"type": "setEnvironments", "job_id": row.id, "args": {"environments": ["image:bad image"]}})
 

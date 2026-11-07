@@ -15,7 +15,7 @@ export { ToastHost, useToast, Banner, EmptyState, ErrorState, type BannerProps, 
 export { ToolCard, ToolGroup, groupToolCalls, toolKind, toolKindLabel, toolKindIcon, primaryArg, groupSummary, type ToolCallView, type ToolKind } from './ToolCard';
 export { ApprovalCard, PromptFrame, ChoicePrompt, type ApprovalCardProps, type PromptQueue, type ChoiceOption } from './ApprovalCard';
 export { DiffView, DiffLines, DiffFileHeader, looksLikeDiff } from './DiffView';
-export { CodeBlock } from '../components/CodeBlock';
+export { CodeBlock, languageForPath, highlightLine, type Token as SyntaxToken, type TokenType as SyntaxTokenType } from '../components/CodeBlock';
 export { Markdown, markdownStyles, markdownRules, type MarkdownVariant } from './Markdown';
 export { InkDrop, ProgressBar, Skeleton, ResultBar, Meter, Sparkline, type SkeletonProps } from './Progress';
 export { PipelineStepper, MiniStepper, describeStep, type StepLike } from './Stepper';

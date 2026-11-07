@@ -33,11 +33,11 @@ The gaps are product gaps:
 ### 3.1 The "Run in" picker (one component, every surface)
 
 ```
-Run in   [ ◇ rsq-node-build            ▾ ]   ☐ Remember for this workspace
+Run in   [ ◇ acme-node-build            ▾ ]   ☐ Remember for this workspace
           ─────────────────────────────────
           ○ Default runtime        Python 3.12 + Node 20 · no project tools
           Templates
-          ◇ rsq-node-build         node 20, pnpm · setup: npm ci ×3 · 2.1 GB
+          ◇ acme-node-build         node 20, pnpm · setup: npm ci ×3 · 2.1 GB
           ◇ gpu-enabled-ubuntu24   CUDA · GPU · 15.8 GB   ◆ can't reach registry.npmjs.org
           Environments (snapshotted at start)
           ⬢ rust-build             running · rustup 1.83
@@ -82,8 +82,8 @@ A template can carry **job setup commands**: an ordered list of shell commands r
 after the job image is built and before planning. For example:
 
 ```
-npm --prefix resq-management ci
-npm --prefix resq-frontend ci
+npm --prefix admin-ui ci
+npm --prefix web-frontend ci
 cargo fetch --manifest-path stream-processor-rs/Cargo.toml
 ```
 
@@ -148,7 +148,7 @@ What changes:
   - a failure parks the job with the log tail;
   - setup output is excluded from dirty-worktree detection;
   - setup re-runs on refresh.
-- **Honest gate:** the rsq-cloud outputs (`vitest: not found`, `tsc: not found`, ESLint 6.4)
+- **Honest gate:** the acme-cloud outputs (`vitest: not found`, `tsc: not found`, ESLint 6.4)
   become `unrunnable`, the job is unverified, and the review is capped.
 - **UI:** picker contract tests (web), jest (Android), and CLI flag parsing (terminal).
 

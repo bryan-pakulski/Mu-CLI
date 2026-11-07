@@ -183,7 +183,8 @@
      :class="{
         'has-panel': $store.mode.panelModes.includes($store.mode.active),
         'sidebar-hidden': !$store.layout.sidebarOpen,
-        'panel-hidden': !$store.layout.panelOpen
+        'panel-hidden': !$store.layout.panelOpen,
+        'is-zen': $store.workspace.zen && $store.mode.active === 'workspace'
      }"
      :style="'--panel-w:' + $store.layout.panelWidth + 'px'">
 
@@ -226,7 +227,7 @@
             {% include "fragments/threads_panel.html" %}
             {% include "fragments/memory_panel.html" %}
             {% include "fragments/system_prompts_panel.html" %}
-            {% include "fragments/files_panel.html" %}
+            {% include "fragments/workspace_panel.html" %}
             {% include "fragments/artifacts_panel.html" %}
             {% include "fragments/shell_panel.html" %}
             </div>

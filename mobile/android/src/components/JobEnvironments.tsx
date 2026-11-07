@@ -76,7 +76,7 @@ export function EnvironmentsEditor({ drafts, onChange, sources }: { drafts: Envi
             </Field>
             <Field label="Paths" hint="Repository-relative, comma-separated. Blank = whole repository.">
               <TextField mono accessibilityLabel={`Build environment ${i + 1} paths`} value={d.paths} autoCapitalize="none" autoCorrect={false}
-                placeholder="resq-backend, stream-processor-rs" onChangeText={paths => set(i, { paths })} />
+                placeholder="api-server, stream-processor-rs" onChangeText={paths => set(i, { paths })} />
             </Field>
             <SwitchRow label="Docker-in-Docker" hint={sources && !sources.docker_in_docker?.available ? 'Needs Sysbox on the host.' : 'A private Docker engine for this job.'}
               value={d.docker} onValueChange={docker => set(i, { docker })} testID={`environment-docker-${i}`} />

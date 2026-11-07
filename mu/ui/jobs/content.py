@@ -1,4 +1,4 @@
-"""Tab content builders for the job view (planos ``views/task/lines.ts``).
+"""Tab content builders for the job view.
 
 Pure functions from core VM dicts to lines. Nothing here reads the store.
 """
@@ -839,7 +839,7 @@ def plan_lines(plan: Optional[Dict[str, Any]], width: int) -> List[Line]:
 # ---------------------------------------------------------------- build environments
 
 def environments_line(vm: Dict[str, Any]) -> Optional[str]:
-    """Job header: ``⬢ rust-build → resq-backend · node-build → resq-frontend · ready · ⬢ kept``."""
+    """Job header: ``⬢ rust-build → api-server · node-build → web-frontend · ready · ⬢ kept``."""
     info = vm.get("build_environments") or {}
     bindings = info.get("bindings") or []
     if not bindings:

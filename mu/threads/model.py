@@ -15,6 +15,14 @@ from typing import Any, Mapping
 
 _LEGACY_NAMESPACE = uuid.UUID("c3c78a2d-65d1-4f89-a9ec-1af244dd0f98")
 
+# Sub-agents (mu/tools/agent/spawn.py) join their parent's thread group so path
+# ownership and coordination still apply, but they are not threads the user made.
+SUBAGENT_SESSION_PREFIX = "__subagent__"
+
+
+def is_subagent_session(session_name: Any) -> bool:
+    return str(session_name or "").startswith(SUBAGENT_SESSION_PREFIX)
+
 
 def _clean_id(value: Any, prefix: str) -> str:
     text = str(value or "").strip()

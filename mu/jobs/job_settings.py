@@ -165,7 +165,7 @@ def public_settings() -> Dict[str, Any]:
 
 # --------------------------------------------------------------------------- run rules
 #
-# Every rule a job run obeys, described once (planos-style field definitions) so the
+# Every rule a job run obeys, described once (as field definitions) so the
 # web, Android and terminal Settings screens render the same generated form.
 # Values live in settings.json under these sections; an absent value means "default".
 
@@ -243,7 +243,7 @@ RULES_SCHEMA: List[Dict[str, Any]] = [
                      "required": True, "pattern": r"[^\s'\"]+"},
                     {"key": "branch", "label": "Branch", "placeholder": "main", "pattern": r"[\w./+-]*"}]),
      ]},
-    {"id": "toolchains", "title": "Toolchains", "hint": "Per-repository build environments (planos-style). A matching repository's stages run in a per-job snapshot of the source; mucli adds Python + its agent code. Used when neither the job, the repository's .mucli/jobs.toml nor the job's container session names an environment.",
+    {"id": "toolchains", "title": "Toolchains", "hint": "Per-repository build environments. A matching repository's stages run in a per-job snapshot of the source; mucli adds Python + its agent code. Used when neither the job, the repository's .mucli/jobs.toml nor the job's container session names an environment.",
      "fields": [
         _f("sandbox.toolchains", "Repository toolchain images", "rows", [],
            "Base image = an image that already has the project's toolchain (e.g. rust:1.88 or the project's CI image), "
@@ -253,7 +253,7 @@ RULES_SCHEMA: List[Dict[str, Any]] = [
            columns=[{"key": "repository", "label": "Repository path", "placeholder": "/home/me/src/project", "required": True},
                     {"key": "base_image", "label": "Base image", "placeholder": "rust:1.88-bookworm · environment:rust-build", "required": True,
                      "pattern": r"[\w./:@-]+"},
-                    {"key": "paths", "label": "Paths", "placeholder": "resq-backend, stream-processor-rs",
+                    {"key": "paths", "label": "Paths", "placeholder": "api-server, stream-processor-rs",
                      "pattern": r"[\w./@+ ,-]*"},
                     {"key": "docker", "label": "Docker", "placeholder": "no", "pattern": r"(?i)(yes|no|true|false|on|off|1|0)?"},
                     {"key": "gpus", "label": "GPUs", "placeholder": "inherit · all · 0,1 · none", "pattern": r"[\w,.:=-]*"}]),

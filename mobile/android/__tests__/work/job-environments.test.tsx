@@ -22,7 +22,7 @@ const SOURCES = {
   docker_in_docker: { available: false, engine: '', message: 'This job needs Docker-in-Docker, which requires Sysbox.', install: ['Install Sysbox CE', 'Restart Docker'] },
   gpu: { supported: true, reason: '1 NVIDIA GPU available' },
   resolved: { source: 'repo', summary: '', error: '', bindings: [
-    { name: 'rust-build', source: 'environment', ref: 'rust-build', paths: ['resq-backend'], docker: false, gpus: null, label: 'rust-build → resq-backend' },
+    { name: 'rust-build', source: 'environment', ref: 'rust-build', paths: ['api-server'], docker: false, gpus: null, label: 'rust-build → api-server' },
     { name: 'compose-it', source: 'template', ref: 'compose-it', paths: [], docker: true, gpus: '', label: 'compose-it ⬢ docker' }] },
   kept_jobs: [{ id: 'job-kept-1', title: 'Kept job', bytes: 2 * 1024 ** 3, bindings: 'rust-build → svc' }],
 };
@@ -83,13 +83,13 @@ describe('job environments UI', () => {
 
   it('New job field shows the resolved set and edits an override', async () => {
     const onChange = jest.fn();
-    const screen = render(<BuildEnvironmentsField active session="rsq" repository="/src/rsq" value={null} onChange={onChange} />);
-    expect((await screen.findByTestId('environments-summary')).props.children).toBe('rust-build → resq-backend · compose-it ⬢ docker');
+    const screen = render(<BuildEnvironmentsField active session="acme" repository="/src/acme" value={null} onChange={onChange} />);
+    expect((await screen.findByTestId('environments-summary')).props.children).toBe('rust-build → api-server · compose-it ⬢ docker');
     expect(screen.getByText('from repo config (.mucli/jobs.toml)')).toBeTruthy();
-    expect(environmentsApi.get).toHaveBeenCalledWith({ repository: '/src/rsq', session: 'rsq' });
+    expect(environmentsApi.get).toHaveBeenCalledWith({ repository: '/src/acme', session: 'acme' });
     fireEvent.press(screen.getByTestId('environments-change'));
     expect(onChange.mock.calls[0][0]).toEqual([
-      { source: 'environment', ref: 'rust-build', paths: 'resq-backend', docker: false, gpus: '' },
+      { source: 'environment', ref: 'rust-build', paths: 'api-server', docker: false, gpus: '' },
       { source: 'template', ref: 'compose-it', paths: '', docker: true, gpus: 'none' }]);
   });
 

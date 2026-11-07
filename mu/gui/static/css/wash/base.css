@@ -424,7 +424,7 @@ textarea::placeholder {
 
 /* ------------------------------------------------------------ app-page element defaults
  * The Alpine app pages (chat, /design) read unclassed buttons, fields,
- * tablists and the planos primitives (.btn, .pill, .chip, .switch, .field)
+ * tablists and the shared primitives (.btn, .pill, .chip, .switch, .field)
  * with these defaults. Scoped by body class at zero specificity; /work,
  * /containers and the analyzers keep their own. */
 :where(.chat-body, .gallery-body) *,

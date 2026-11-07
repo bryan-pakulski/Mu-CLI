@@ -45,7 +45,7 @@ export interface EnvironmentsVM {
   gpu: { supported: boolean; reason: string; devices?: unknown[] };
   resolved: ResolvedEnvironments;
   kept_jobs?: KeptJob[];
-  /** The repository's remembered template (Settings → Toolchains row), e.g. `template:rsq-node-build`. */
+  /** The repository's remembered template (Settings → Toolchains row), e.g. `template:acme-node-build`. */
   remembered?: { source: string } | null;
 }
 

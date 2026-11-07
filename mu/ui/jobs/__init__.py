@@ -1,4 +1,4 @@
-"""Full-screen terminal job dashboard (planos TUI for mucli jobs).
+"""Full-screen terminal job dashboard for mucli jobs.
 
 ``/jobs`` (or ``/job`` with no arguments, or ``/job ui``) opens it from the
 terminal REPL. Views render to plain lines (``views.render``) so they are

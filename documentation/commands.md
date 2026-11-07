@@ -1,14 +1,14 @@
 # Slash command reference
 
 Every command available in the mucli REPL. Type `/help` in-session for a
-one-line summary; this file is the full reference.
+one-line summary.
 
 ## Session lifecycle
 
 | Command | Description |
 | --- | --- |
 | `/quit`, `/q` | Exit the REPL. |
-| `/clear` | Clear the terminal screen. Does NOT touch history. |
+| `/clear` | Clear the terminal screen. Does not touch history. |
 | `/history` | Print the conversation history. |
 | `/history clear` | Wipe the conversation history. |
 | `/session` or `/session list` | List saved sessions in `~/.mucli/sessions/`. |
@@ -35,7 +35,10 @@ one-line summary; this file is the full reference.
 | `/prompts keep <name>` | Keep an override older than the bundled prompt and silence its notice until the bundled version moves again. |
 | `/prompts reset <name>` | Move the override aside (`<name>.md.bak`) so the bundled prompt applies. |
 
-The bundled templates in `mu/prompts/templates/` are the single prompt source. When a user override's `version` is older than the bundled template, the terminal and GUI show a one-time notice pointing at `diff`, `keep` and `reset`; the override keeps working.
+The bundled templates in `mu/prompts/templates/` are the prompt source. When an
+override's `version` is older than the bundled template, the terminal and GUI
+show a one-time notice pointing at `diff`, `keep` and `reset`; the override keeps
+working. See [system_prompt_architecture.md](system_prompt_architecture.md).
 
 ## Mode toggles
 
@@ -47,15 +50,15 @@ The bundled templates in `mu/prompts/templates/` are the single prompt source. W
 | `/yolo` | Auto-approve write-side tools (`write_file`, `apply_diff`, `bash`, ...). |
 | `/mode <name>` | Switch agent mode. See [Agent modes](#agent-modes). |
 
-> Secret-path access (SSH keys, cloud creds, `.env*`, etc.) is blocked
-> independently of `/plan` and `/yolo` by the always-on controls in
-> [security_controls.md](security_controls.md). The session variable
-> `security_allow_secret_paths` opts out for one session if needed.
+Secret-path access (SSH keys, cloud creds, `.env*`, etc.) is blocked
+independently of `/plan` and `/yolo` by the always-on controls in
+[security_controls.md](security_controls.md). The session variable
+`security_allow_secret_paths` opts out for one session.
 
 ### Agent modes
 
-Valid values for `/mode`. Each has a dedicated doc covering the
-workflow, tools, and quality bar.
+Valid values for `/mode`. Each has a doc covering its workflow, tools, and
+quality bar.
 
 | Mode | Description | Doc |
 | --- | --- | --- |
@@ -93,68 +96,61 @@ workflow, tools, and quality bar.
 | `/skills enable <name>` | Re-enable a disabled skill. |
 | `/skills disable <name>` | Hide a skill from the prompt for this session. |
 
+See [skills.md](skills.md).
+
 ## Memory and context
 
 | Command | Description |
 | --- | --- |
 | `/memory status` | Show task memory + scratchpad stats and per-layer context fill (with global-cap total). |
-| `/remember <text> [--scope repository] [--kind decision] [--pin]` | Store explicit durable memory immediately. Model-managed writes use same ledger automatically and do not request approval. |
+| `/remember <text> [--scope repository] [--kind decision] [--pin]` | Store explicit durable memory immediately. Model-managed writes use the same ledger automatically and do not request approval. |
 | `/memory list durable [query]` | Browse cross-session memory in current personal/workspace/repository/branch scopes. |
 | `/memory search <query>` | Search durable memory without changing recall counters or freshness. |
 | `/memory show <uuid>` | Show record, provenance, immutable revisions and event timeline. |
-| `/memory why [last|receipt-id]` | Explain exactly which memories were injected or skipped and why. |
+| `/memory why [last\|receipt-id]` | Explain which memories were injected or skipped and why. |
 | `/memory edit <uuid> <statement>` | Create a new immutable revision. |
-| `/memory pin|unpin|archive|restore|forget <uuid>` | Curate lifecycle. Forget purges content and derived indexes, leaving a content-free tombstone. |
-| `/memory timeline|graph <uuid>` | Inspect audit history or one-hop relationships. |
+| `/memory pin\|unpin\|archive\|restore\|forget <uuid>` | Curate lifecycle. Forget purges content and derived indexes, leaving a content-free tombstone. |
+| `/memory timeline\|graph <uuid>` | Inspect audit history or one-hop relationships. |
 | `/memory policy` | Show automatic capture, recall budget, receipt and scope policy. |
 | `/memory list <target>` | Inspect a store or a layer. Targets: `all`, `task`, `scratchpad`, `L0`, `L1`, `L1B`, `L2`, `L3`, `L5` (L4/L4B have no inspectable slab). Tab-completes. |
 | `/memory list saved` | List cross-session memory snapshots saved with `/memory save`. |
 | `/memory clear <target>` | Wipe a store. Targets: `task`, `scratchpad`, `all`. |
 | `/memory clear saved` | Delete every saved memory snapshot. |
-| `/memory save <name>` | Legacy/export command: snapshot task memory to JSON under `~/.mucli/memory/`. |
-| `/memory load <name>` | Legacy/import command: merge task-memory JSON into current session. Eligible entries promote automatically on next turn. |
+| `/memory save <name>` | Snapshot task memory to JSON under `~/.mucli/memory/` (legacy/export). |
+| `/memory load <name>` | Merge task-memory JSON into the current session (legacy/import). Eligible entries promote automatically on the next turn. |
 
-The collation buffer is drained by the model via the `flush` tool — there is no user-facing flush command.
+See [memory_guide.md](memory_guide.md). The collation buffer is drained by the
+model via the `flush` tool; there is no user-facing flush command.
 
 ### Pinning the session goal
 
-Long-running multi-iteration turns routinely drift after the L2
-conversation summary gets compacted mid-turn — the model loses sight
-of what the user originally asked for. `/goal` pins the top-level ask
-into L3 of every iteration's system prompt across **every** mode. L3
-survives compaction because it's rebuilt from variables, not the
-history list. The pin is also mirrored into `task_memory` with a
-`goal:locked` tag for durable audit.
+`/goal` pins the top-level ask into L3 of every iteration's system prompt in
+every mode. L3 survives compaction because it is rebuilt from variables, not the
+history list, so a long multi-iteration turn does not drift after L2 is
+compacted. The pin is mirrored into `task_memory` with a `goal:locked` tag for
+audit.
 
-**Lifecycle**: the goal applies to the CURRENT turn — it auto-clears
-at end of turn so a stale pin can't bias an unrelated next request.
-Set a fresh goal at the start of each multi-step task.
+The goal applies to the current turn and auto-clears at end of turn, so a stale
+pin cannot bias the next request. Set a fresh goal at the start of each
+multi-step task.
 
-**Sticky goals (long-horizon work)**: in `loop` and `feature` modes the goal
-is **sticky** — it does *not* auto-clear at end of turn and persists across
-turns in L3 until you clear it (`/goal clear`) or set a new one. Long-horizon
-multi-turn work needs the goal to survive turn boundaries. In `default`
-mode the goal clears per turn unless you opt in with
-`/set session_goal_sticky true` (and `/unset session_goal_sticky` reverts to
-the mode-aware default). Setting `session_goal_sticky` via `/set` records an
-explicit tracker so the mode default yields to your explicit choice; `/unset`
-clears that tracker.
+In `loop` and `feature` modes the goal is **sticky**: it does not auto-clear and
+persists across turns in L3 until you clear it (`/goal clear`) or set a new one.
+In `default` mode, opt in with `/set session_goal_sticky true` (and
+`/unset session_goal_sticky` reverts to the mode default). Setting it via `/set`
+records an explicit tracker so the mode default yields to your choice.
 
 | Command | Description |
 | --- | --- |
 | `/goal` | Show the current pinned goal (or "none pinned"). |
-| `/goal <text>` | Set / replace the pinned goal. Bare form — no `set` keyword required. |
+| `/goal <text>` | Set / replace the pinned goal (bare form). |
 | `/goal set <text>` | Explicit set form. |
-| `/goal clear` | Remove the pin before the turn ends. The task_memory audit trail entries stay. |
+| `/goal clear` | Remove the pin before the turn ends. The audit-trail entries stay. |
 | `/goal show` | Show the current pinned goal (explicit form). |
 | `/goal help` | Inline help. |
 
-The agent can also self-pin via the `set_session_goal(goal, clear=False)`
-tool — useful when the model detects a multi-step task and the user
-forgot to run `/goal` manually. The tool description tells the model
-to pin immediately on multi-step asks at the start of a turn. Since
-the variable auto-clears at end of turn (unless sticky), the model
-doesn't need to remember to `clear=true` for the common case.
+The agent can also self-pin via the `set_session_goal(goal, clear=False)` tool
+when it detects a multi-step task and you did not run `/goal`.
 
 ## Documentation
 
@@ -165,13 +161,13 @@ doesn't need to remember to `clear=true` for the common case.
 
 ## Variables
 
-Every session variable from `utils/config.py:VARIABLE_SCHEMA` is settable
-at runtime. See [configuration.md](configuration.md) for the full list.
+Every session variable from `utils/config.py:VARIABLE_SCHEMA` is settable at
+runtime. See [configuration.md](configuration.md) for the full list.
 
 | Command | Description |
 | --- | --- |
 | `/set <key> <value>` | Set a session variable. Type is validated/cast per schema. |
-| `/set layer <id> <tokens>` | Shortcut for per-layer budgets — value is in **tokens** (matching the unit shown in `/memory`). Converted to chars at 4:1 internally. IDs autocomplete. Valid IDs: `L1`, `L1B`, `L2`, `L3`, `L4B`. `L4` and `L5` have no per-layer budget (tighten `context_token_limit` instead). |
+| `/set layer <id> <tokens>` | Shortcut for per-layer budgets — value is in **tokens** (as shown in `/memory`), converted to chars at 4:1 internally. IDs autocomplete. Valid IDs: `L1`, `L1B`, `L2`, `L3`, `L4B`. `L4` and `L5` have no per-layer budget (tighten `context_token_limit` instead). |
 | `/get <key>` | Print the current value of a variable. |
 | `/get layer [<id>]` | Show one or all layer budgets in tokens (with underlying char value). |
 | `/unset <key>` | Restore a variable to its default. |
@@ -180,9 +176,8 @@ at runtime. See [configuration.md](configuration.md) for the full list.
 
 ## Debug cases
 
-`/debug` works on the session's debug cases (debug mode). Changes made
-with the command are recorded with the actor `user:cli`. See
-[debug_mode.md](debug_mode.md).
+`/debug` works on the session's debug cases (debug mode). Changes are recorded
+with the actor `user:cli`. See [debug_mode.md](debug_mode.md).
 
 | Subcommand | Description |
 | --- | --- |
@@ -194,10 +189,9 @@ with the command are recorded with the actor `user:cli`. See
 
 ## Feature workflow
 
-`/feature` manages the session's feature plans: the user approves, the
-agent executes. With no argument, lists features. User actions go
-through the same engine gates as the panel and mobile and are recorded
-with the actor `user:cli`. See
+`/feature` manages the session's feature plans: you approve, the agent executes.
+With no argument, lists features. User actions go through the same engine gates
+as the panel and mobile and are recorded with the actor `user:cli`. See
 [feature_plan_engine.md](feature_plan_engine.md).
 
 | Subcommand | Description |
@@ -220,9 +214,9 @@ with the actor `user:cli`. See
 
 ## Loop missions
 
-`/loop` manages the loop mission. You own the mission; the agent works
-it. Pause, resume and stop take effect at the agent's next iteration
-boundary. See [loop_mode.md](loop_mode.md).
+`/loop` manages the loop mission. You own the mission; the agent works it.
+Pause, resume and stop take effect at the agent's next iteration boundary. See
+[loop_mode.md](loop_mode.md).
 
 | Subcommand | Description |
 | --- | --- |
@@ -237,11 +231,11 @@ boundary. See [loop_mode.md](loop_mode.md).
 
 ## Teacher mode
 
-`/teach` (alias `/t`) manages teacher-mode courses. Works from any mode
-(e.g. for `/teach status` peeks); the agent only drives lessons while
-`/mode teacher` is active. Learner decisions go through the same engine
-gates as the panel and mobile and are recorded with the actor
-`user:cli`. See [teacher_mode.md](teacher_mode.md) for the engine model.
+`/teach` (alias `/t`) manages teacher-mode courses. Works from any mode (e.g.
+`/teach status` peeks); the agent only drives lessons while `/mode teacher` is
+active. Learner decisions go through the same engine gates as the panel and
+mobile and are recorded with the actor `user:cli`. See
+[teacher_mode.md](teacher_mode.md).
 
 | Subcommand | Description |
 | --- | --- |
@@ -278,6 +272,16 @@ gates as the panel and mobile and are recorded with the actor
 | `/research export <dir>` | Write `questions.md`, `source_register.md` and `evidence_log.md` from the ledger (workspace and container sessions; workspace bounds apply). |
 | `/research clear` | Wipe the session's research trail: sources, questions and claims. |
 
+See [research_mode.md](research_mode.md).
+
+## Security scans
+
+`/security [status|scan <title>|list|open <id>|scope [JSON]|coverage|report]`
+manages the session's audit. `/security runner host` enables real-host PoCs for
+that scan; `/security runner docker` or `auto` returns to container execution.
+Each PoC still requires human command/script review. See
+[security_mode.md](security_mode.md).
+
 ## Shell escape
 
 | Command | Description |
@@ -289,7 +293,7 @@ gates as the panel and mobile and are recorded with the actor
 | Command | Description |
 | --- | --- |
 | `/stats` | Runtime token counts, cost, mode/toggles, plus per-session tool & skill usage (top tools by call count + avg latency, every skill invoked, failed-call tally by error code). |
-| `/stats clear` | Wipe the per-session usage tracker (counts, latencies, skill invocations, errors). Lifetime token counts and cost are kept — they represent real spend, not metadata. |
+| `/stats clear` | Wipe the per-session usage tracker (counts, latencies, skill invocations, errors). Lifetime token counts and cost are kept — they represent real spend. |
 | `/verbose [on\|off\|toggle]` | Toggle verbose rendering. When OFF (default) the UI hides tool-arg dumps, per-turn token lines, result previews, the compaction notice, and the user-echo panel; the compact `→ tool_name` indicator stays. |
 | `/help`, `/h` | List commands available in this session. |
 
@@ -301,19 +305,10 @@ gates as the panel and mobile and are recorded with the actor
 
 ## Notes
 
-- Commands are matched case-sensitively at the leading `/`. Arguments
-  are parsed by the command and may be case-insensitive (e.g. mode
-  names, feature subcommands).
-- All commands return a structured `CommandResult` internally, so
-  external front-ends (`mucli` web UI, scripts piping JSON) get a
-  consistent response shape.
-- A command that mutates session state (e.g. `/plan on`, `/set ...`)
-  takes effect immediately; subsequent model turns see the new state.
-
-
-### Security scans
-
-`/security [status|scan <title>|list|open <id>|scope [JSON]|coverage|report]` manages the
-session's audit. `/security runner host` explicitly enables real-host PoCs for that scan;
-`/security runner docker` or `auto` returns to container execution. Each PoC still requires
-human command/script review. See [Security mode](security_mode.md).
+- Commands are matched case-sensitively at the leading `/`. Arguments are parsed
+  by the command and may be case-insensitive (e.g. mode names, feature
+  subcommands).
+- Every command returns a structured `CommandResult` internally, so external
+  front-ends (web UI, scripts piping JSON) get a consistent response shape.
+- A command that mutates session state (e.g. `/plan on`, `/set ...`) takes effect
+  immediately; subsequent model turns see the new state.

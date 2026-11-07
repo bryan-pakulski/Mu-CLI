@@ -6,7 +6,7 @@ GUI already reloads sessions when the CLI (or another process) writes
 a GUI/mobile edit made while a CLI session is open no longer gets silently
 clobbered by the CLI's next ``save_history``.
 
-Design (documentation/cross_surface_continuity.md §3.2):
+Design (documentation/plans/cross_surface_continuity.md §3.2):
 - A daemon thread polls the session file every ``interval`` seconds.
 - An external write is one whose ``__writer_pid__`` differs from this
   process AND whose on-disk ``revision`` is newer than the last one we

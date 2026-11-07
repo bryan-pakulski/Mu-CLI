@@ -1,19 +1,18 @@
 # Plan: choose the agent per job stage — mucli, Claude Code or Codex
 
-Status: implemented (2026-10-14) · Owner: jobs · Reference: planos (`.planos_review/planos`,
-Claude Code only), Claude Code 2.1.299 and codex-cli 0.162.1 on this machine.
+Status: implemented (2026-10-14) · Owner: jobs · Tested with Claude Code 2.1.299 and codex-cli 0.162.1 on this machine.
 
 ## Decisions (2026-10-14)
 
 1. **Per stage.** A job launch asks which agent runs each agent stage (plan, implement,
    review): `mucli`, `claude` (Claude Code) or `codex` (OpenAI Codex CLI), with a model per stage.
    Defaults come from setup (Settings → Agent harnesses). Checks never use an agent.
-2. **Credentials are copied into the sandbox, planos-style.** Exactly one credential per harness
+2. **Credentials are copied into the sandbox.** Exactly one credential per harness
    is mounted read-only into the stage container and copied into its tmpfs home; the agent can read
    it. Claude order: `ANTHROPIC_API_KEY` → `CLAUDE_CODE_OAUTH_TOKEN` (env or mucli secrets, from
    `claude setup-token`) → `~/.claude/.credentials.json`. Codex: `~/.codex/auth.json` (as Codex
    itself prefers its login) → `OPENAI_API_KEY`. Settings can pin one source per harness. Setup warns that a refreshed OAuth token inside the
-   sandbox can invalidate the host login (planos README), recommending a setup token / API key.
+   sandbox can invalidate the host login, recommending a setup token / API key.
 3. **Codex approvals.** `codex exec` cannot relay per-tool approvals. Implement runs
    `--dangerously-bypass-approvals-and-sandbox` (the job container is the sandbox) when the job
    auto-approves writes, otherwise `--approve-for-me` (Codex's own automatic approval review).

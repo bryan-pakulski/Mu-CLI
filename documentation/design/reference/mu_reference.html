@@ -330,7 +330,7 @@ body.one .cap { display: none; }
     r.querySelector(`[data-k="${s.dataset.nav}"]`)?.setAttribute('aria-current', 'page');
     if (s.dataset.sessions) {
       r.querySelector('.sessions').innerHTML = '<div class="group"><span>Sessions</span><span>+</span></div>' +
-        [['Harvest-House'], ['mucli', 1], ['orch-tool-studio', 1, 1], ['pakulski.dev'], ['rsq-cloud'], ['wavebathy']]
+        [['Harvest-House'], ['mucli', 1], ['orch-tool-studio', 1, 1], ['pakulski.dev'], ['acme-cloud'], ['wavebathy']]
           .map(([n, run, cur]) => `<a class="sess"${cur ? ' aria-current="page"' : ''}>${n}${run ? '<span class="run"><span class="dot" style="width:6px;height:6px;box-shadow:none"></span></span>' : ''}${cur ? '<span class="count" style="margin-left:6px">1</span>' : ''}</a>`).join('');
     }
     s.prepend(r);

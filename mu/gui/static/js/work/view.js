@@ -1,4 +1,4 @@
-/* Jobs mode — planos-style dashboard, jobs list and job page over the core VMs.
+/* Jobs mode — dashboard, jobs list and job page over the core VMs.
  *
  * Data: GET '/api/jobs/vm/home', GET /api/jobs/vm/job/{id}?parts=…, POST '/api/jobs/cmd',
  * SSE '/api/jobs/events' (part-scoped refetch). Every button comes from job.actions —
@@ -53,7 +53,7 @@
     const verdictOf = v => (VOCAB.verdict[v] ? [VOCAB.verdict[v].semantic, VOCAB.verdict[v].label] : ['neutral', String(v || '').replaceAll('_', ' ')]);
     const coverageStatus = c => VOCAB.coverage[c] || 'pending';
     const cap = text => { const s = String(text || ''); return s ? s[0].toUpperCase() + s.slice(1) : s; };
-    /* planos ActionVM fields (tone / confirm / input / dialog / hidden) come from the server;
+    /* ActionVM fields (tone / confirm / input / dialog / hidden) come from the server;
      * these fallbacks keep older servers (actions without the new keys) on the same flows. */
     const TONE = {approvePlan:'ok', rejectPlan:'danger', approveTool:'warn', denyTool:'danger', retry:'warn', restartStage:'warn', resume:'warn', push:'ok', discard:'danger', delete:'danger'};
     const LABEL = {savePlanDraft:'Edit plan', reprompt:'Fix selected findings', message:'Message agent'};
@@ -207,7 +207,7 @@
         async function send(type, args = {}) {
             return api('/api/jobs/cmd', { method:'POST', body:{ type, job_id:selectedId, args } });
         }
-        /* planos ActionRunner: page flows first (edit / message / findings), then dialog → confirm →
+        /* Action runner: page flows first (edit / message / findings), then dialog → confirm →
          * input, then POST /api/jobs/cmd. The server re-checks availability (409 when disabled). */
         async function invoke(type) {
             const action = job?.actions?.find(a => a.id === type);
@@ -232,7 +232,7 @@
                 let text;
                 const banner = type === 'denyTool' ? q('[data-deny-reason]')
                     : type === 'raiseLimit' ? q('[data-limit-amount]') : null;
-                if (banner) text = banner.value; // the approval / limit banner carries its own field (planos)
+                if (banner) text = banner.value; // the approval / limit banner carries its own field
                 else {
                     const title = type === 'reprompt' ? `Fix ${selectedFindings.size} finding${selectedFindings.size === 1 ? '' : 's'} · ${jobKey(job)}` : `${label} · ${jobKey(job)}`;
                     text = await ui.prompt({title, label:input.label, optional:!!input.optional, multiline:!!input.multiline, okLabel:type === 'reprompt' ? 'Fix findings' : label,
@@ -256,7 +256,7 @@
             } catch (error) { notify(error.message, 'danger'); }
         }
 
-        /* ------------------------------------------------------------ push dialog (planos PushDialog) */
+        /* ------------------------------------------------------------ push dialog */
         async function pushDialog(action) {
             const id = selectedId, key = jobKey(job);
             let preview;
@@ -847,7 +847,7 @@
             const ap = approvalOf(job);
             const approve = job.actions.find(a => a.id === 'approveTool'), deny = job.actions.find(a => a.id === 'denyTool');
             if (!ap || (!approve?.enabled && !deny?.enabled)) { host.dataset.eventId = ''; host.innerHTML = renderSetupWarning(); return; }
-            // planos ApprovalBanner: Approve · optional reason for the agent · Deny. Keep a typed reason across re-renders.
+            // Approval banner: Approve · optional reason for the agent · Deny. Keep a typed reason across re-renders.
             const prev = host.querySelector('[data-deny-reason]');
             const reason = prev && host.dataset.eventId === String(ap.event_id ?? '') ? prev.value : '';
             const hadFocus = prev && document.activeElement === prev;
@@ -1075,7 +1075,7 @@
             panel.querySelectorAll('[data-fix-one]').forEach(b => { b.onclick = () => { selectedFindings.clear(); selectedFindings.add(b.dataset.fixOne); invoke('reprompt'); }; });
         }
 
-        /* ------------------------------------------------------------ checks (planos ChecksTab) */
+        /* ------------------------------------------------------------ checks tab */
         function suiteCounts(s) { const j = s.junit; return j ? {passed:j.passed || 0, failed:j.failed || 0, skipped:j.skipped || 0, total:j.total || 0} : {passed:s.passed ? 1 : 0, failed:s.passed ? 0 : 1, skipped:0, total:1}; }
         const runDuration = r => Number.isFinite(Number(r.duration_ms)) && r.duration_ms != null ? Number(r.duration_ms)
             : (r.suites || []).some(s => s.duration_ms != null) ? (r.suites || []).reduce((n, s) => n + Number(s.duration_ms || 0), 0) : null;

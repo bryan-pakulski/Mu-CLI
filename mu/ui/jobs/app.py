@@ -1,4 +1,4 @@
-"""Keyboard-driven job dashboard state machine (planos TUI, in Python).
+"""Keyboard-driven job dashboard state machine.
 
 ``JobsApp`` owns navigation, overlays (help, command palette), inline modes
 (prompt, confirm, push form) and key handling. It is UI-toolkit agnostic:
@@ -123,7 +123,7 @@ class JobsApp:
         self.settings_vm: Optional[Dict[str, Any]] = None
         self.toolchains: List[Dict[str, Any]] = []
         self.agents_vm: Optional[Dict[str, Any]] = None
-        # Setup / Doctor (planos-style): checklist VM, cursors, the running setup job's live log.
+        # Setup / Doctor: checklist VM, cursors, the running setup job's live log.
         self.setup_vm: Optional[Dict[str, Any]] = None
         self.setup_focus = "steps"          # steps | actions
         self.setup_cursor = 0

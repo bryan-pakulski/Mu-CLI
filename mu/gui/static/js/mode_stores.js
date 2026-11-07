@@ -194,10 +194,8 @@
                 sheet(h.statement, [S().vstyle('hypothesis', h.status).label], MM().debug.hypothesisSheet(h), { key: 'open', value: h.id });
             },
             openFile(s) {
-                // Suspects open in the Files panel.
-                Alpine.store('mode').setView('files');
-                const files = Alpine.store('files');
-                if (files && typeof files.openFile === 'function') files.openFile(s.path);
+                // Suspects open in the Workspace file editor.
+                Alpine.store('workspace').openFileInEditor(s.path);
             },
             async handle(id) {
                 if (id === 'close') {

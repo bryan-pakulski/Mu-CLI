@@ -33,7 +33,7 @@ Implementation notes (2026-10-13):
 Every job stage runs in the shared `mucli-job-runtime` image (Python + Node). Real projects need
 their own toolchains, and each project's environment is slightly different. SCRUM-40's checks
 failed because `cargo` was missing. `stream-processor-rs` also needs ffmpeg dev libraries, ONNX
-Runtime, clang/LLVM, cmake and the sibling `resqvision-core` crate. Some suites (compose
+Runtime, clang/LLVM, cmake and the sibling `shared-core` crate. Some suites (compose
 integration tests, image builds) need a Docker engine.
 
 Container mode already lets users build an environment from a Dockerfile, tune it interactively
@@ -47,7 +47,7 @@ build environments.
    them when it ends. The job is reproducible, the live environment can keep changing, and nothing
    accumulates.
 2. **One or many environments per job.** A monorepo job can map components to different
-   environments, e.g. `resq-backend` → `rust-build`, `resq-frontend` → `node-build`,
+   environments, e.g. `api-server` → `rust-build`, `web-frontend` → `node-build`,
    `inference-backend-rs` → `trt-build`.
 3. **Docker-in-Docker.** An environment can be marked "needs Docker". Its stages and checks then
    get a private, per-job Docker engine, also discarded at job end.
@@ -84,11 +84,11 @@ probed_env, home_bytes, skipped_paths}]`.
    ```toml
    [[environments]]
    name = "rust-build"          # a container-mode environment, template:<name>, or image:<ref>
-   paths = ["resq-backend", "edge-ingest-service", "stream-processor-rs", "resqvision-core"]
+   paths = ["api-server", "edge-ingest-service", "stream-processor-rs", "shared-core"]
 
    [[environments]]
    name = "node-build"
-   paths = ["resq-frontend", "resq-app"]
+   paths = ["web-frontend", "mobile-app"]
 
    [[environments]]
    name = "compose-it"
@@ -118,8 +118,7 @@ behaviour predictable.
   `run_in_environment(env, command, cwd)`, executed host-side by a **broker** on the existing relay
   socket. The broker starts a sibling container from that binding's job image with the same
   isolation, the same worktree mount and that binding's `/cache` and egress. It streams the output
-  back and records an `environment_command` event. This mirrors planos's
-  `toolchain --env NAME <cmd>`. The tool's description lists the job's environments and their
+  back and records an `environment_command` event. The tool's description lists the job's environments and their
   paths, so the agent knows where to build what.
 
 ## 5. Snapshot pipeline (`mu/jobs/sandbox/environments.py`, new)
@@ -230,7 +229,7 @@ and its containers off host root.
 2. It sits on a per-job internal network `mucli-job-<job12>-net`, which has no route out except
    the job's egress bridge, so image pulls are limited to the egress allowlist.
 3. Stage and suite containers of that binding get a **policy proxy**: a small host-side API
-   proxy, like planos's per-session proxy. It is mounted at `/var/run/docker.sock` in the stage,
+   proxy. It is mounted at `/var/run/docker.sock` in the stage,
    and `DOCKER_HOST` is set. The stage never talks to the engine directly. The proxy:
    - labels every container, network and volume `io.mucli.job=<id>`;
    - refuses bind mounts outside `/workspace` (the job worktree) and `/cache`, judged by real path;
@@ -241,17 +240,17 @@ and its containers off host root.
 4. **Images inside the engine.** On engine start, the binding's declared `preload_images` and the
    job images themselves are loaded through `docker save | docker load` from the host engine.
    Further pulls go through the egress allowlist; add registry domains such as
-   `registry-1.docker.io` or `git.resqvision-util.com.au`.
+   `registry-1.docker.io` or `git.example.com`.
 5. **Path parity.** The worktree is mounted at the same `/workspace` path in the stage and in
    engine-created containers (through the engine's view of the job worktree mount). That way
-   `docker run -v "$PWD:$PWD"` and compose relative volumes work, as with planos's same-path rule.
+   `docker run -v "$PWD:$PWD"` and compose relative volumes work.
 6. **Limits:** CPU, memory and pids come from the job's sandbox rules, applied to the engine
    container. A per-job storage cap is set by `sandbox.docker_storage_gb`.
 7. **Cleanup:** the engine container, its storage volume and network are removed with the rest of
    the job (§6).
 
 **Audit.** The proxy emits `docker_api` events for creates, starts and denials. They appear in the
-session transcript and Diagnostics, like planos's workbench events.
+session transcript and Diagnostics.
 
 ## 7a. GPUs
 
@@ -311,7 +310,7 @@ TensorRT environment like `inference-backend-rs`'s stays GPU-capable for its job
 
 **Web jobs mode**
 - *New job sheet.* "Build environments" shows the resolved set, e.g.
-  `rust-build → resq-backend, stream-processor-rs · node-build → resq-frontend · compose-it ⬢ docker`,
+  `rust-build → api-server, stream-processor-rs · node-build → web-frontend · compose-it ⬢ docker`,
   with its source (repo config / session / settings). Change edits the set: environment, template
   or image per row, plus paths and Docker.
 - *Job page.* A header pill `⬢ 3 environments` opens a panel with each binding's status
@@ -377,8 +376,8 @@ secret scan blocked this environment.
 | Phase | Scope | Done when |
 |---|---|---|
 | **1. Temporary snapshots, single binding** | `environments.py` (commit, home capture, probe, scan), job-scoped labels, cleanup triggers, idle retention (72 h), Keep, sweeper, session-environment and Toolchains resolution, `build_environments` in the VM, the missing-tool message naming the binding. | A job in a container session whose environment can `cargo test` passes checks. Its images exist only while the job is live and are gone after done/archive/delete. |
-| **2. Many bindings (monorepo)** | `.mucli/jobs.toml [[environments]]`, per-suite binding by path or `env`, primary binding for agents, New job "Build environments" editor, job panel. | `rsq-cloud` with `rust-build` + `node-build` runs each suite in the right image. |
-| **3. Broker** | `run_in_environment` tool, sibling containers, events, Session tab folding. | The implement agent builds `resq-frontend` and `stream-processor-rs` in one job. |
+| **2. Many bindings (monorepo)** | `.mucli/jobs.toml [[environments]]`, per-suite binding by path or `env`, primary binding for agents, New job "Build environments" editor, job panel. | `acme-cloud` with `rust-build` + `node-build` runs each suite in the right image. |
+| **3. Broker** | `run_in_environment` tool, sibling containers, events, Session tab folding. | The implement agent builds `web-frontend` and `stream-processor-rs` in one job. |
 | **4a. GPUs** | `gpus` on bindings, `--gpus` on stage/suite/engine containers, proxy `DeviceRequests` policy, `sandbox.gpus_enabled`, detection and messages. | A GPU binding's suite runs `nvidia-smi -L` successfully; a non-GPU binding gets no devices. |
 | **4. Docker-in-Docker** | `engine.py` (Sysbox detection and engine), policy proxy, preload, path parity, limits, cleanup, audit, install guidance in Settings. | A compose integration suite runs and is torn down; denied host binds are refused and audited. |
 | **5. Surfaces and hardening** | Android and terminal parity, Environments page badge, Activity engines, templates switched to home capture, docs. | All three front ends support the flows; container-mode templates keep `/root` toolchains. |
@@ -386,7 +385,7 @@ secret scan blocked this environment.
 **First slice for SCRUM-40:** Phase 1.
 1. Create a `rust-build` environment.
 2. Make `cargo test` work for `stream-processor-rs` in container mode.
-3. Attach it to the `rsq-cloud` session, or add a Toolchains row.
+3. Attach it to the `acme-cloud` session, or add a Toolchains row.
 4. Re-run checks.
 
 ## 14. Decisions and open questions

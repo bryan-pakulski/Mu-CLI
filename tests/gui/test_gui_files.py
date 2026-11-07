@@ -34,14 +34,6 @@ from mu.workspace.folder_context import FolderContext
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP_JS = os.path.join(REPO, "mu", "gui", "static", "js", "app.js")
-INDEX_HTML = os.path.join(REPO, "mu", "gui", "templates", "index.html")
-BASE_HTML = os.path.join(REPO, "mu", "gui", "templates", "base.html")
-FILES_PANEL = os.path.join(REPO, "mu", "gui", "templates", "fragments", "files_panel.html")
-APP_CSS = os.path.join(REPO, "mu", "gui", "static", "css", "app.css")
-PANELS_CSS = os.path.join(REPO, "mu", "gui", "static", "css", "wash", "patterns", "panels.css")
-CM_JS = os.path.join(REPO, "mu", "gui", "static", "vendor", "codemirror.min.js")
-CM_CSS = os.path.join(REPO, "mu", "gui", "static", "vendor", "codemirror.min.css")
-CM_MODES = os.path.join(REPO, "mu", "gui", "static", "vendor", "codemirror-modes.min.js")
 
 
 # ---------------------------------------------------------------------------
@@ -344,20 +336,20 @@ def test_delete_workspace_root_refused(workspace):
 # ---------------------------------------------------------------------------
 
 
-def test_modes_surfaces_files_panel_with_workspace(workspace):
+def test_modes_surfaces_workspace_panel_with_workspace(workspace):
     _, fc = workspace
     app = _make_app(modes_mod.router, "/api/modes", _fake_session(fc))
     d = TestClient(app).get("/api/modes").json()
-    files_view = [v for v in d["views"] if v["name"] == "files"][0]
+    files_view = [v for v in d["views"] if v["name"] == "workspace"][0]
     assert files_view["needs_workspace"] is True
     assert files_view["disabled"] is False
 
 
-def test_modes_disables_files_when_no_workspace():
+def test_modes_disables_workspace_when_no_workspace():
     fc = FolderContext()
     app = _make_app(modes_mod.router, "/api/modes", _fake_session(fc))
     d = TestClient(app).get("/api/modes").json()
-    files_view = [v for v in d["views"] if v["name"] == "files"][0]
+    files_view = [v for v in d["views"] if v["name"] == "workspace"][0]
     assert files_view["needs_workspace"] is True
     assert files_view["disabled"] is True
 
@@ -367,43 +359,14 @@ def test_modes_disables_files_when_no_workspace():
 # ---------------------------------------------------------------------------
 
 
-def test_gui_view_panels_has_files_with_needs_workspace():
+def test_gui_view_panels_has_workspace_with_needs_workspace():
     from utils.config import GUI_VIEW_PANELS
-    files = [p for p in GUI_VIEW_PANELS if p["name"] == "files"]
-    assert files, "files panel missing from GUI_VIEW_PANELS"
+    files = [p for p in GUI_VIEW_PANELS if p["name"] == "workspace"]
+    assert files, "workspace panel missing from GUI_VIEW_PANELS"
     assert files[0].get("needs_workspace") is True
 
 
-def test_app_js_has_files_store_and_panel_mode():
-    src = open(APP_JS, encoding="utf-8").read()
-    assert "Alpine.store(\"files\"" in src
-    assert '"files"' in src  # panelModes entry
-    assert "openFile" in src
-    assert "/api/files/tree" in src
-    assert "/api/files/read" in src
-    assert "/api/files/save" in src
-    assert "/api/files/create" in src
-    assert "/api/files/rename" in src
 
-
-def test_files_panel_template_exists_with_cm_host_and_store():
-    """Lightweight browser panel (1b8ec71): no embedded CodeMirror editor."""
-    src = open(FILES_PANEL, encoding="utf-8").read()
-    assert 'data-mode="files"' in src
-    assert "$store.files" in src
-    assert "filesBrowserPanel()" in src
-    # The embedded editor stayed removed: no CM host, no CodeMirror calls.
-    assert "CodeMirror" not in src
-    assert "cmHost" not in src
-    assert "mountEditor" not in src
-    assert "Browse the attached workspace" in src
-
-
-def test_css_has_files_panel_and_codemirror_theme():
-    src = open(PANELS_CSS, encoding="utf-8").read()
-    assert ".files-panel" in src
-    assert ".files-tree" in src
-    assert ".CodeMirror { background: var(--wash-canvas); color: var(--wash-ink); }" in src
 
 
 def test_prompt_card_remains_visible_when_answer_or_cancel_post_fails():
@@ -443,9 +406,3 @@ def test_session_controls_use_nonblocking_detach_and_show_unload_errors():
     js = open(APP_JS, encoding="utf-8").read()
     assert 'fetch("/api/sessions/active/detach", { method: "POST" })' in js
     assert "d.detail || `Unload failed (${r.status})`" in js
-
-
-def test_codemirror_vendor_files_present():
-    """Vendor bundles were deleted with the embedded editor (1b8ec71)."""
-    for path in (CM_JS, CM_CSS, CM_MODES):
-        assert not os.path.isfile(path), f"CodeMirror vendor should stay removed: {path}"

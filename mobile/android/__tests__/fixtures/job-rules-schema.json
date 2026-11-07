@@ -225,7 +225,7 @@
   {
    "id": "toolchains",
    "title": "Toolchains",
-   "hint": "Per-repository build environments (planos-style). A matching repository's implement and checks stages run in an image derived from its base image (mucli adds Python + its agent code); the derived image is built on first use or with Build.",
+   "hint": "Per-repository build environments. A matching repository's implement and checks stages run in an image derived from its base image (mucli adds Python + its agent code); the derived image is built on first use or with Build.",
    "fields": [
     {
      "path": "sandbox.toolchains",

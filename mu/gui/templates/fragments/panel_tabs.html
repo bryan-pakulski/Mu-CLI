@@ -1,6 +1,6 @@
 {#- The single stage header (G§8.1, §9.3 "Panel (stage)"): the active view's
     title over a mode-tint band, a segmented control for the everyday views
-    (the session's mode panel, Context, Files, Artifacts) and a menu for every
+    (the session's mode panel, Workspace, Context, Artifacts) and a menu for every
     other mode panel and tool, plus close. Replaces the two selects. -#}
 <header class="panel-tabs panel-select-nav w-panel__head w-stage-head" aria-label="Workspace views"
         :data-mode-tint="$store.mode.active"
@@ -18,7 +18,7 @@
                 if (panel.includes($store.mode.realMode)) views.push($store.mode.realMode);
                 const all = [...$store.mode.modes, ...$store.mode.views];
                 const disabled = name => (all.find(item => item.name === name) || {}).disabled;
-                for (const name of ['memory', 'files', 'artifacts']) {
+                for (const name of ['workspace', 'memory', 'artifacts']) {
                     if (!views.includes(name) && panel.includes(name) && !disabled(name)) views.push(name);
                 }
                 return views;

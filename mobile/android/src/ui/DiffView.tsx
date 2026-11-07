@@ -8,6 +8,7 @@ import { ScrollView, View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { fonts, radii, spacing, typeStyle } from '../theme/tokens';
 import { parsePatch, type DiffFile, type DiffLine } from '../components/jobViews';
+import { highlightLine, languageForPath } from '../components/CodeBlock';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 
@@ -17,10 +18,16 @@ export function looksLikeDiff(text: string | null | undefined): boolean {
   return /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m.test(s) || /^diff --git /m.test(s);
 }
 
-export function DiffLines({ lines, maxLines, testID }: { lines: DiffLine[]; maxLines?: number; testID?: string }) {
+/** Lines above this skip syntax highlighting (a phone renders every token as a Text span). */
+export const DIFF_HIGHLIGHT_MAX_LINES = 3000;
+
+/** `language` (a tokenizer language, see languageForPath) colours each line's code in the generated
+ *  syntax slots; the +/− washes and gutters stay. Omit it, or pass 'plain', for flat ink. */
+export function DiffLines({ lines, maxLines, language, testID }: { lines: DiffLine[]; maxLines?: number; language?: string; testID?: string }) {
   const { colors } = useTheme();
   const mono = { ...typeStyle('mono-sm'), fontFamily: fonts.mono };
   const shown = maxLines ? lines.slice(0, maxLines) : lines;
+  const lang = language && language !== 'plain' && shown.length <= DIFF_HIGHLIGHT_MAX_LINES ? language : null;
   return (
     <View testID={testID}>
       {shown.map((l, i) => {
@@ -37,7 +44,11 @@ export function DiffLines({ lines, maxLines, testID }: { lines: DiffLine[]; maxL
           <View key={i} style={{ flexDirection: 'row', backgroundColor: bg }}>
             <Text variant="monoSm" numeric style={[mono, { color: colors.ink3, width: 36, textAlign: 'right', paddingRight: spacing.xs }]}>{del ? l.oldNo : l.newNo}</Text>
             <Text variant="monoSm" accessibilityLabel={add ? 'added' : del ? 'removed' : undefined} style={[mono, { color: signColor, width: 14, textAlign: 'center' }]}>{sign}</Text>
-            <Text variant="monoSm" selectable style={[mono, { color: colors.ink, flex: 1, paddingRight: spacing.sm }]}>{l.text}</Text>
+            <Text variant="monoSm" selectable style={[mono, { color: colors.ink, flex: 1, paddingRight: spacing.sm }]}>
+              {lang ? highlightLine(l.text, lang).map((t, k) => (
+                <Text key={k} style={{ color: colors.syntax[t.type], fontStyle: t.type === 'comment' ? 'italic' : 'normal' }}>{t.text}</Text>
+              )) : l.text}
+            </Text>
           </View>
         );
       })}
@@ -60,8 +71,11 @@ export function DiffFileHeader({ file, open, onToggle }: { file: Pick<DiffFile, 
   ) : body;
 }
 
-/** Unified diff of a patch string (one or more files). */
-export function DiffView({ patch, maxLines = 400, testID }: { patch: string; maxLines?: number; testID?: string }) {
+/** Unified diff of a patch string (one or more files). Each file's code is syntax highlighted by its
+ *  path (`path` names the file when the patch has no headers); `highlight={false}` keeps flat ink. */
+export function DiffView({ patch, maxLines = 400, path, highlight = true, testID }: {
+  patch: string; maxLines?: number; path?: string; highlight?: boolean; testID?: string;
+}) {
   const { colors } = useTheme();
   const files = parsePatch(patch);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
@@ -75,7 +89,7 @@ export function DiffView({ patch, maxLines = 400, testID }: { patch: string; max
           {closed[f.path] ? null : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ minWidth: '100%' }}>
               <View style={{ minWidth: '100%' }}>
-                <DiffLines lines={f.lines} maxLines={maxLines} />
+                <DiffLines lines={f.lines} maxLines={maxLines} language={highlight ? languageForPath(f.path !== 'diff' ? f.path : path) : undefined} />
               </View>
             </ScrollView>
           )}

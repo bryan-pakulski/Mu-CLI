@@ -2948,7 +2948,7 @@ ${problem.text}`, "error", 16000);
         views: [],
         sessionType: "workspace",
         hasExecutionWorkspace: false,
-        panelModes: ["teacher", "feature", "research", "security", "loop", "debug", "threads", "history", "systemPrompts", "memory", "files", "artifacts", "shell"],
+        panelModes: ["teacher", "feature", "research", "security", "loop", "debug", "threads", "history", "systemPrompts", "memory", "workspace", "artifacts", "shell"],
         async load() {
             const r = await fetch("/api/modes");
             const data = await r.json();
@@ -2987,7 +2987,7 @@ ${problem.text}`, "error", 16000);
             let saved = null;
             try { saved = localStorage.getItem("mucli-panel-view"); } catch (e) { /* private mode */ }
             if (saved && this.panelModes.includes(saved)) return saved;
-            return this.hasExecutionWorkspace ? "files" : "memory";
+            return this.hasExecutionWorkspace ? "workspace" : "memory";
         },
         async set(name) {
             const r = await fetch(`/api/modes/${name}`, { method: "POST" });
@@ -3581,7 +3581,7 @@ ${problem.text}`, "error", 16000);
     Alpine.store("layout", {
         sidebarOpen: true,
         panelOpen: true,
-        // planos side nav width (184px). 220 was the previous default and is
+        // Side nav width (184px). 220 was the previous default and is
         // treated as "never resized" so saved layouts adopt the new width.
         sidebarWidth: 184,
         panelWidth: 360,
@@ -3594,7 +3594,9 @@ ${problem.text}`, "error", 16000);
                 if (saved.panelOpen === false) this.panelOpen = false;
                 if (saved.sidebarWidth > 0 && saved.sidebarWidth !== 220) this.sidebarWidth = saved.sidebarWidth;
                 if (saved.panelWidth > 0) this.panelWidth = saved.panelWidth;
+                if (saved.sessionsCollapsed === true) this.sessionsCollapsed = true;
             } catch (e) {}
+            this._applySessionsCollapsed();
             // Opening the mobile app should reveal the conversation first.
             // Drawer visibility on a phone must not overwrite desktop prefs.
             if (window.matchMedia('(max-width: 760px)').matches) this.sidebarOpen = false;
@@ -3608,6 +3610,7 @@ ${problem.text}`, "error", 16000);
                     panelOpen: this.panelOpen,
                     sidebarWidth: this.sidebarWidth,
                     panelWidth: this.panelWidth,
+                    sessionsCollapsed: this.sessionsCollapsed,
                 }));
             } catch (e) {}
         },
@@ -3627,6 +3630,27 @@ ${problem.text}`, "error", 16000);
         // (templates/_layout.html .mu-viewside). Below 840px it hides; the session
         // header's Sessions button opens it as an overlay.
         sessionsOpen: false,
+        // Wide views: the sessions list pane collapses away (html[data-viewside="collapsed"])
+        // and the choice is remembered. Narrow views keep the overlay below.
+        sessionsCollapsed: false,
+        _wideSessions() { return !window.matchMedia("(width < 840px)").matches; },
+        _applySessionsCollapsed() {
+            if (this.sessionsCollapsed) document.documentElement.setAttribute("data-viewside", "collapsed");
+            else document.documentElement.removeAttribute("data-viewside");
+        },
+        setSessionsCollapsed(collapsed) {
+            this.sessionsCollapsed = !!collapsed;
+            this._applySessionsCollapsed();
+            this._persist();
+        },
+        get sessionsShown() {
+            return this._wideSessions() ? !this.sessionsCollapsed : this.sessionsOpen;
+        },
+        // The session header's Sessions button: collapse/expand on wide views, overlay on narrow.
+        sessionsButton() {
+            if (this._wideSessions()) this.setSessionsCollapsed(!this.sessionsCollapsed);
+            else this.toggleSessions();
+        },
         toggleSessions(force) {
             this.sessionsOpen = typeof force === "boolean" ? force : !this.sessionsOpen;
             const side = document.querySelector(".mu-viewside");
@@ -3654,6 +3678,8 @@ ${problem.text}`, "error", 16000);
         // closed panel stays closed across reloads.
         setPanel(open) {
             this.panelOpen = !!open;
+            // Zen widens the workspace over the chat; closing the panel ends it.
+            if (!this.panelOpen && Alpine.store("workspace")) Alpine.store("workspace").zen = false;
             this._persist();
         },
         startDrag(which, e) {

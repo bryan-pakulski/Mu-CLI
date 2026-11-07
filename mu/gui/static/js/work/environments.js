@@ -41,7 +41,7 @@
         return `${(v / 1024 ** i).toFixed(i >= 3 ? 1 : 0)} ${units[i]}`;
     }
 
-    /* ``rust-build → resq-backend, stream-processor-rs`` · ``compose-it ⬢ docker`` */
+    /* ``rust-build → api-server, stream-processor-rs`` · ``compose-it ⬢ docker`` */
     function label(b) {
         const paths = Array.isArray(b.paths) ? b.paths : String(b.paths || '').split(',').map(p => p.trim()).filter(Boolean);
         return `${b.name || b.ref || b.env || ''}${paths.length ? ` → ${paths.join(', ')}` : ''}${b.docker ? ' ⬢ docker' : ''}${b.gpus ? ` · gpus ${b.gpus}` : ''}`;

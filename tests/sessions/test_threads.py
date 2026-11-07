@@ -537,3 +537,27 @@ def test_tui_picker_shows_threads_under_their_session(tmp_path, monkeypatch):
     assert "Write docs" in labels["docs"] and labels["docs"].startswith(" ")
     assert kwargs["subtitle"] == "2 saved sessions · 2 threads"
     assert menus[2][1][0][1] == "Load thread"
+
+
+def test_thread_list_api_shows_only_the_users_threads(tmp_path, monkeypatch):
+    """Sub-agents join the parent's group for coordination; the thread menu never lists them."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from mu.gui.routers import threads as threads_router
+    from mu.threads.model import SUBAGENT_SESSION_PREFIX
+
+    manager = _thread_family(tmp_path, monkeypatch)
+    parent_meta = ensure_thread_meta("parent", manager.read_session_data("parent").get("thread_meta"))
+    coordinator = ThreadCoordinator(parent_meta.group_id)
+    subagent = f"{SUBAGENT_SESSION_PREFIX}abc123"
+    (tmp_path / "sessions" / subagent).mkdir(parents=True)  # spawned workers keep a dir for artifacts
+    coordinator.register_thread(new_child_thread_meta(parent_meta, title="Docs batch A"), subagent)
+    assert subagent in {t["session_name"] for t in coordinator.list_threads()}
+
+    app = FastAPI()
+    app.state.current_session_name = "parent"
+    app.include_router(threads_router.router, prefix="/api/threads")
+    names = [t["session_name"] for t in TestClient(app).get("/api/threads?session_name=parent").json()["threads"]]
+
+    assert sorted(names) == ["docs", "parent", "parser-fix"]

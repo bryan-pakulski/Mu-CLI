@@ -1,4 +1,4 @@
-/* Jobs Setup and Doctor (planos-style) for jobs mode.
+/* Jobs Setup and Doctor for jobs mode.
  * Setup (#/setup): a live checklist (GET /api/jobs/setup); each step re-checks the machine and offers
  * the actions that fix it — run, prompts (inline form; secrets never prefilled or shown), job (live
  * log polled from the setup VM), terminal (a command to copy, then "check again") and nav.

@@ -1,4 +1,4 @@
-/* Jobs mode — Activity page (#/activity), a vanilla port of planos web/src/pages/Activity.tsx.
+/* Jobs mode — Activity page (#/activity), in vanilla JS.
  *
  * Data: GET /api/jobs/vm/activity (polled every 5 s while the page is visible), the job worker
  * log via GET /api/jobs/vm/activity/logs/{job_id}, and POST /api/jobs/activity/containers/{name}/remove.
@@ -63,7 +63,7 @@
         }
         for (const key of [...samples.keys()]) if (!seen.has(key)) samples.delete(key);
     }
-    /* Hand-written SVG sparkline (planos Sparkline: bare line + 15% fill, no axes). */
+    /* Hand-written SVG sparkline (bare line + 15% fill, no axes). */
     function sparkline(values, token, label, fmt, ceiling) {
         const nums = values.filter(v => v != null && Number.isFinite(v));
         if (!nums.length) return `<span class="work-spark-empty work-meta" role="img" aria-label="${esc(label)}: no samples yet">–</span>`;

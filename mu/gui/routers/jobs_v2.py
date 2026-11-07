@@ -1,4 +1,4 @@
-"""planos-style job API (guide §3, Phase 3).
+"""Job API (guide §3, Phase 3).
 
 ``GET /api/jobs/vm/*`` view models, ``POST /api/jobs/cmd`` single mutation
 entry point, ``GET /api/jobs/events`` coalesced change stream (SSE).

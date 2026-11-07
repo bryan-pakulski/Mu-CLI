@@ -5,6 +5,7 @@ __pycache__/
 .mu_cli/
 *.orig
 *.rej
+.mu/
 
 build/
 mucli.egg-info/

@@ -19,7 +19,7 @@ READ_ONLY_DISALLOWED = ("Edit", "Write", "NotebookEdit")
 # Jobs run unattended (mu.jobs.unattended): nobody answers a question mid-stage.
 NO_QUESTION_TOOLS = ("AskUserQuestion",)
 
-# Claude Code: planos' usage-limit detection (text prefixes, regex, rate_limit_event).
+# Claude Code usage-limit detection (text prefixes, regex, rate_limit_event).
 _LIMIT_PREFIXES = ("You've hit your", "You've reached your", "You're out of usage credits", "Your org is out of usage",
                    "You're out of extra usage", "Claude AI usage limit reached")
 _LIMIT_RE = re.compile(r"usage limit (reached|has been reached)|\b5-hour limit\b|limit reached\s*[∙·]\s*resets", re.I)

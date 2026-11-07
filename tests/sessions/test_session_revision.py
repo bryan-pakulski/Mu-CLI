@@ -1,6 +1,6 @@
 """Cross-surface continuity phase 1: session revision counter + CAS + If-Match.
 
-Covers (design doc documentation/cross_surface_continuity.md §3.1):
+Covers (design doc documentation/plans/cross_surface_continuity.md §3.1):
 - revision starts at 0, hydrates from session.json, increments per save;
 - save_history(expected_revision=N) is a compare-and-swap: success bumps,
   stale expectation raises RevisionConflict without writing;

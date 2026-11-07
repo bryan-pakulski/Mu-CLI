@@ -1,4 +1,4 @@
-"""Layout primitives for the terminal job dashboard (planos ``src/tui/ui``).
+"""Layout primitives for the terminal job dashboard.
 
 Everything renders to *lines*: a line is a list of ``(style, text)`` segments
 where ``style`` is a space-separated list of theme tokens and attributes
@@ -527,7 +527,7 @@ def _cell_line(value: Cellish) -> Line:
 
 def table(cols: Sequence[Column], rows: Sequence[Any], width: int, height: int, *, cursor: int = -1,
           active: bool = True, empty: str = "(nothing here)", header: bool = True) -> List[Line]:
-    """Column-spec table with a sticky header and a cursor (planos Table)."""
+    """Column-spec table with a sticky header and a cursor."""
     layout = layout_columns(cols, max(4, width - 2))
     out: List[Line] = []
     if header:

@@ -8,9 +8,9 @@ import { spacing, fontSizes, fonts, radii, typography } from '../theme/tokens';
 
 // ── Token types ───────────────────────────────────────────────────────────
 
-type TokenType = 'keyword' | 'string' | 'comment' | 'number' | 'func' | 'operator' | 'punctuation' | 'plain' | 'added' | 'removed' | 'diffHeader';
+export type TokenType = 'keyword' | 'string' | 'comment' | 'number' | 'func' | 'operator' | 'punctuation' | 'plain' | 'added' | 'removed' | 'diffHeader';
 
-interface Token {
+export interface Token {
   text: string;
   type: TokenType;
 }
@@ -258,6 +258,36 @@ function tokenize(code: string, lang: string): Token[][] {
     }
     return tokenizeLine(line, normalized, keywords);
   });
+}
+
+// ── Public, pure API (workspace editor, diffs) ───────────────────────────
+
+const EXT_LANG: Record<string, string> = {
+  py: 'python', pyi: 'python', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
+  ts: 'typescript', tsx: 'typescript', mts: 'typescript', sh: 'bash', bash: 'bash', zsh: 'bash',
+  json: 'json', yaml: 'yaml', yml: 'yaml', html: 'html', htm: 'html', xml: 'html', svg: 'html',
+  css: 'css', sql: 'sql', go: 'go', rs: 'rust', java: 'java', kt: 'java', c: 'cpp', h: 'cpp',
+  cc: 'cpp', cpp: 'cpp', hpp: 'cpp', rb: 'ruby', php: 'php', md: 'markdown', markdown: 'markdown',
+  diff: 'diff', patch: 'diff',
+};
+const NAME_LANG: Record<string, string> = { makefile: 'bash', dockerfile: 'bash', '.bashrc': 'bash', '.zshrc': 'bash' };
+
+/** The tokenizer language for a file path ('plain' when unknown). */
+export function languageForPath(path: string | null | undefined): string {
+  const name = String(path || '').split('/').pop()!.toLowerCase();
+  if (NAME_LANG[name]) return NAME_LANG[name];
+  const m = name.match(/\.([a-z0-9]+)$/);
+  return (m && EXT_LANG[m[1]]) || 'plain';
+}
+
+/** One line as syntax tokens; `lang` is a language name or alias (see languageForPath). */
+export function highlightLine(line: string, lang: string): Token[] {
+  const normalized = normalizeLang(lang || 'plain');
+  if (normalized === 'diff') return [tokenizeDiff(line)];
+  if (normalized === 'yaml') return tokenizeYamlLine(line, getKeywords(normalized));
+  // Prose: the generic scanner would read apostrophes as strings.
+  if (normalized === 'plain' || normalized === 'markdown') return [{ text: line, type: 'plain' }];
+  return tokenizeLine(line, normalized, getKeywords(normalized));
 }
 
 // ── Component ─────────────────────────────────────────────────────────────

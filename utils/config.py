@@ -1041,14 +1041,15 @@ GUI_VIEW_PANELS = [
         ),
     },
     {
-        "name": "files",
-        "display_name": "Files",
+        "name": "workspace",
+        "display_name": "Workspace",
         "description": (
-            "Navigate and edit the session's workspace files — a tree, a "
-            "code editor (CodeMirror), and create / rename / delete. "
+            "The code workspace: uncommitted git changes, commit history "
+            "(reference a commit in chat with @commit:<sha>), notes, a file "
+            "explorer and editor, and the feature board in feature mode. "
             "Requires an attached workspace."
         ),
-        # Unlike the other view panels, Files only makes sense with a
+        # Unlike the other view panels, Workspace only makes sense with a
         # workspace attached. modes.py honors this to disable the entry
         # (and the tools button) when no folder is attached.
         "needs_workspace": True,

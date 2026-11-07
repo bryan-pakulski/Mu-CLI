@@ -51,7 +51,7 @@ const renderSetup = (navigation = nav()) => ({ navigation, ...render(<ToastHost>
 beforeEach(() => jest.clearAllMocks());
 
 describe('setup api helpers', () => {
-  it('maps step and doctor states onto the planos status vocabulary', () => {
+  it('maps step and doctor states onto the shared status vocabulary', () => {
     expect(stepStatus({ state: 'ok', checking: false })).toBe('done');
     expect(stepStatus({ state: 'todo', checking: false })).toBe('waiting');
     expect(stepStatus({ state: 'optional', checking: false })).toBe('pending');

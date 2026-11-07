@@ -46,8 +46,8 @@ COMMANDS: Sequence[tuple[str, str]] = (
 )
 COMMAND_IDS = tuple(c[0] for c in COMMANDS)
 
-# Keyboard shortcuts surfaced by the web palette (§8.3). Same keys as the planos
-# task view: a approve · x reject + re-plan · e edit plan · d deny · m message ·
+# Keyboard shortcuts surfaced by the web palette (§8.3). Keys:
+# a approve · x reject + re-plan · e edit plan · d deny · m message ·
 # R restart stage · y retry · c re-run checks · F fix findings · p push · D mark done.
 # Build environments: E refresh (re-snapshot) · K keep/unkeep.
 SHORTCUTS = {"raiseLimit": "L", "approvePlan": "a", "rejectPlan": "x", "savePlanDraft": "e", "approveTool": "a", "denyTool": "d",

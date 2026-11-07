@@ -1,8 +1,7 @@
 """Terminal job dashboard (/jobs): render snapshots, breakpoints, key → command mapping.
 
 Views render to plain lines, so everything here runs without a TTY over real
-jobs created in a temporary MUCLI_HOME (one job per pipeline state, mirroring
-/tmp/planos2/fixtures.py).
+jobs created in a temporary MUCLI_HOME (one job per pipeline state).
 """
 
 from __future__ import annotations

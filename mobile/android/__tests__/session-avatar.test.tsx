@@ -18,8 +18,8 @@ describe('session avatar', () => {
   });
 
   it('renders the monogram and stays out of the accessibility tree', () => {
-    const { getByText, toJSON } = render(<ThemeProvider><SessionAvatar name="rsq-cloud" type="container" /></ThemeProvider>);
-    expect(getByText('RC', { includeHiddenElements: true })).toBeTruthy();
+    const { getByText, toJSON } = render(<ThemeProvider><SessionAvatar name="acme-cloud" type="container" /></ThemeProvider>);
+    expect(getByText('AC', { includeHiddenElements: true })).toBeTruthy();
     expect(JSON.stringify(toJSON())).toContain('no-hide-descendants');
   });
 });

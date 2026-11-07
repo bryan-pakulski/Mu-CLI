@@ -1,4 +1,4 @@
-"""Jobs Setup and Doctor (planos-style).
+"""Jobs Setup and Doctor.
 
 Setup is a checklist of independent steps. Each step checks the machine's actual state (so it is
 safe to re-run any time) and offers the actions that fix it: ``run`` (do it now), ``prompts``

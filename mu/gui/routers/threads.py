@@ -15,7 +15,7 @@ import utils.config as _config
 from mu.gui.async_utils import run_sync_responsive
 from mu.session.manager import SessionManager
 from mu.threads.coordinator import ThreadCoordinator, ThreadCoordinatorError
-from mu.threads.model import ensure_thread_meta
+from mu.threads.model import ensure_thread_meta, is_subagent_session
 
 
 router = APIRouter()
@@ -109,7 +109,10 @@ async def list_threads(request: Request, session_name: str = Query(default="")):
         "session_name": name,
         "thread_group_id": meta.group_id,
         "current_thread_id": meta.thread_id,
-        "threads": coordinator.list_threads(),
+        # The user's threads only: sub-agents share the group for coordination.
+        "threads": [
+            t for t in coordinator.list_threads() if not is_subagent_session(t.get("session_name"))
+        ],
     }
 
 

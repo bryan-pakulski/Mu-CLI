@@ -1750,7 +1750,7 @@ def describe(job: Any) -> Dict[str, Any]:
 
 
 def binding_label(state: Dict[str, Any]) -> str:
-    """``rust-build → resq-backend, stream-processor-rs`` · ``compose-it ⬢ docker``."""
+    """``rust-build → api-server, stream-processor-rs`` · ``compose-it ⬢ docker``."""
     text = str(state.get("name") or "")
     paths = list(state.get("paths") or [])
     if paths:

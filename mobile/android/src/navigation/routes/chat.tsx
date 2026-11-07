@@ -17,7 +17,7 @@ import { sessionsApi } from '../../api/sessions';
 import { useConnectionStore } from '../../store/connection';
 import { ChatScreen } from '../../screens/ChatScreen';
 import { MemoryScreen } from '../../screens/MemoryScreen';
-import { FilesScreen } from '../../screens/FilesScreen';
+import { WorkspaceScreen } from '../../screens/WorkspaceScreen';
 import { SkillsScreen } from '../../screens/SkillsScreen';
 import { ModesScreen } from '../../screens/ModesScreen';
 import { PromptsScreen } from '../../screens/PromptsScreen';
@@ -47,7 +47,7 @@ export type ChatParams = {
   Threads: undefined;
   SystemPrompts: undefined;
   Memory: undefined;
-  Files: undefined;
+  CodeWorkspace: undefined;
   Skills: undefined;
   Modes: undefined;
   Prompts: undefined;
@@ -152,7 +152,7 @@ export const chatScreens: ScreenSpec[] = [
   { name: 'Threads', component: ThreadsScreen, options: { title: 'Agent conversations', headerShown: false } },
   { name: 'SystemPrompts', component: SystemPromptsScreen, options: { title: 'System prompts', headerShown: false } },
   { name: 'Memory', component: MemoryScreen, options: { title: 'Context', headerShown: false } },
-  { name: 'Files', component: FilesScreen, options: { title: 'Files', headerShown: false } },
+  { name: 'CodeWorkspace', component: WorkspaceScreen, options: { title: 'Workspace', headerShown: false } },
   { name: 'Skills', component: SkillsScreen, options: { title: 'Skills', headerShown: false } },
   { name: 'Modes', component: ModesScreen, options: { title: 'Modes', headerShown: false } },
   { name: 'Prompts', component: PromptsScreen, options: { title: 'Pending prompts', headerShown: false } },

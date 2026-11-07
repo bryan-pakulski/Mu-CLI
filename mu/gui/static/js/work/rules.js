@@ -1,4 +1,4 @@
-/* Jobs mode Settings → run rules. One planos-style panel per section of the server's rule
+/* Jobs mode Settings → run rules. One panel per section of the server's rule
  * schema (GET /api/jobs/settings → rules.{schema,values,overrides}); every field renders
  * from its definition. Saves send only changed paths as a nested partial update; null resets
  * a rule to its default. Validation errors come back from the server (HTTP 400). */
@@ -248,7 +248,7 @@
         }
     }
 
-    // Derived toolchain images: status per saved row + Build (planos Setup's "build image" step).
+    // Derived toolchain images: status per saved row + Build.
     let toolchainTimer = 0;
     async function toolchainStatus(target) {
         if (!target) return;

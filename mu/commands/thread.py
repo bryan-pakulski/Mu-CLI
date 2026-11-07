@@ -6,7 +6,7 @@ import shlex
 from typing import Any
 
 from mu.threads.coordinator import ThreadCoordinator
-from mu.threads.model import ensure_thread_meta
+from mu.threads.model import ensure_thread_meta, is_subagent_session
 
 from . import CommandResult, command
 
@@ -25,8 +25,13 @@ def _coordinator(session):
     return coordinator
 
 
+def _user_threads(coordinator) -> list[dict]:
+    """The group's threads the user made (sub-agents share the group for coordination only)."""
+    return [t for t in coordinator.list_threads() if not is_subagent_session(t.get("session_name"))]
+
+
 def _render_roster(session, coordinator) -> list[dict]:
-    roster = coordinator.list_threads()
+    roster = _user_threads(coordinator)
     ui = getattr(session, "ui", None)
     if ui is not None:
         lines = ["Threads in this workspace/chat/container:"]
@@ -56,12 +61,12 @@ def _delete(session, name: str, allow_prompt: bool) -> CommandResult:
     """Delete one thread: its session dir plus its coordination rows."""
     name = str(name or "").strip()
     coordinator = _coordinator(session)
-    roster = {item["session_name"]: item for item in coordinator.list_threads()}
+    roster = {item["session_name"]: item for item in _user_threads(coordinator)}
     current_name = session.session_manager.current_session_name
     if not name and allow_prompt and getattr(session, "ui", None) is not None:
         others = [
             item
-            for item in coordinator.list_threads()
+            for item in _user_threads(coordinator)
             if item["session_name"] != current_name
         ]
         if not others:

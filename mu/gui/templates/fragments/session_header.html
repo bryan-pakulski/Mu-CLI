@@ -9,9 +9,11 @@
         @click.outside="menuOpen = false">
     {#- Narrow views inside the shell: the sessions list pane opens as an overlay. -#}
     <button type="button" class="w-btn w-chathead__sessions" data-variant="icon" data-size="sm"
-            @click.stop="$store.layout.toggleSessions()"
-            :aria-expanded="$store.layout.sessionsOpen ? 'true' : 'false'"
-            aria-controls="w-sidebar" aria-label="Sessions" title="Sessions">{{ w.icon("panel-left", size="sm") }}</button>
+            @click.stop="$store.layout.sessionsButton()"
+            :aria-expanded="$store.layout.sessionsShown ? 'true' : 'false'"
+            aria-controls="w-sidebar"
+            :aria-label="$store.layout.sessionsShown ? 'Hide sessions' : 'Show sessions'"
+            :title="$store.layout.sessionsShown ? 'Hide sessions' : 'Show sessions'">{{ w.icon("panel-left", size="sm") }}</button>
     <h1 class="w-chathead__title"
         :title="($store.sessions.current || '{{ session_name }}') + ' · ' + ($store.mode.sessionType || 'workspace') + ' session'">
         <span class="session-title" x-text="$store.sessions.current || '{{ session_name }}'">{{ session_name }}</span>

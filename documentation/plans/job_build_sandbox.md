@@ -3,9 +3,9 @@
 Status: partly superseded by `job_templates.md` (2026-10-15): its Phase 0 honest gate is kept there; the Prepare stage and environment agent are deferred · Owner: jobs · Builds on: `job_build_environments.md` (rev 3,
 implemented), `durable_engineering_jobs.md`, `container_security.md`.
 
-## 1. Problem: what actually happened in rsq-cloud
+## 1. Problem: what actually happened in acme-cloud
 
-Job `1c6b9c8f` ("Fix sidebar collapse", `rsq-cloud`, base `rsq-cloud-v2`), from the local job
+Job `1c6b9c8f` ("Fix sidebar collapse", `acme-cloud`, base `acme-cloud-v2`), from the local job
 store:
 
 | Step | What happened |
@@ -84,7 +84,7 @@ cause: dependencies not installed, registry blocked, or tool absent from the ima
 - The UI shows a new `unverified` status (glyph `?`, semantic `caution`) in the vocabulary and
   in check rows.
 
-**Stray global tools ("wrong tool" is also `unrunnable`).** In the rsq-cloud run, `eslint`
+**Stray global tools ("wrong tool" is also `unrunnable`).** In the acme-cloud run, `eslint`
 resolved to `/usr/bin/eslint`, which is **ESLint 6.4**. Debian's `npm` package installs
 `node-eslint` as a dependency into `mucli-job-runtime`. With `node_modules` missing, the project's
 own ESLint never ran; an ancient global one did, and failed with a misleading config error.
@@ -100,7 +100,7 @@ Fixes:
 
 **Effort:** about a day. Touches `mu/jobs/checks.py` (classification, triage), `verification.py`,
 `review.py` (verdict cap), `publish.py` (override), and `mu/design/vocabulary.json`. Tests use
-the rsq-cloud outputs above as fixtures.
+the acme-cloud outputs above as fixtures.
 
 ## 4. The Prepare stage
 
@@ -121,8 +121,8 @@ provisioning ─► preparing ─► planning ─► plan_review ─► implemen
 
 ### 4.1 Resolve components
 `detect_toolchains` already finds manifests, lockfiles, base images, default checks and egress
-hosts per component root (depth 3). For rsq-cloud this yields one row per Node app
-(`resq-management`, `resq-frontend`, …), each Rust crate, Python packages and so on. Each
+hosts per component root (depth 3). For acme-cloud this yields one row per Node app
+(`admin-ui`, `web-frontend`, …), each Rust crate, Python packages and so on. Each
 component maps to a build-environment binding, using the existing `paths` resolution, so
 monorepos keep working.
 
@@ -155,7 +155,7 @@ Rules:
   - A job whose lockfile is unchanged skips the install entirely.
   - Eviction is LRU with a size cap (`jobs.dependency_cache_gb`, default 30).
 - **Stage containers** see the cached trees at their usual paths, for example
-  `/workspace/resq-management/node_modules`, through read-only bind mounts overlaid on the
+  `/workspace/admin-ui/node_modules`, through read-only bind mounts overlaid on the
   worktree. If the agent edits a lockfile, the cache key changes; see §6.
 
 ### 4.3 Readiness probe
@@ -193,8 +193,8 @@ It runs in the build container with:
 **recipe**: an ordered list of `RUN` steps with the reason the agent gave. For example:
 
 ```dockerfile
-# mucli build recipe · rsq-cloud · generated 2026-10-15 by the environment agent
-# Goal: make `cargo test -p stream-processor-rs` and `npm --prefix resq-management test` runnable
+# mucli build recipe · acme-cloud · generated 2026-10-15 by the environment agent
+# Goal: make `cargo test -p stream-processor-rs` and `npm --prefix admin-ui test` runnable
 FROM mucli-job-runtime:latest
 RUN apt-get update && apt-get install -y --no-install-recommends \
       clang llvm-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev pkg-config cmake  # ffmpeg-sys needs these
@@ -281,7 +281,7 @@ name  = "postgres"
 image = "postgres:16"
 env   = { POSTGRES_PASSWORD = "test" }
 ports = [5432]
-for   = ["resq-backend"]        # bindings / suites that get it
+for   = ["api-server"]        # bindings / suites that get it
 ```
 
 Services start on the job's internal network for check stages, and for implement stages when
@@ -291,13 +291,13 @@ job. Anything more complex keeps using the Sysbox job engine with compose (rev 3
 ## 8. UX
 
 - **New job sheet:** a "Build sandbox" row showing readiness per component, for example
-  `resq-management ✓ ready (deps cached) · stream-processor-rs ◆ needs preparing`. Actions:
+  `admin-ui ✓ ready (deps cached) · stream-processor-rs ◆ needs preparing`. Actions:
   **Prepare now** and **Approve registries**.
 - **Job page:** the stepper gains **Prepare**. Its tab shows components, dependency cache
   hits, the probe table (command → runnable or unrunnable, with cause), the environment agent's
   transcript, and the recipe diff with Keep / Propose / Discard.
 - **Setup → Prepare repository:** runs Prepare on a branch with no job. This is the one-time
-  onboarding for rsq-cloud.
+  onboarding for acme-cloud.
 - **Checks tab:** an `unverified` row state (§3) with the cause and a one-click **Prepare
   environment**.
 - **Terminal:** `/job prepare <repo|job>`, `/job recipe <repo>`, and the `?` unverified glyph
@@ -320,7 +320,7 @@ job. Anything more complex keeps using the Sysbox job engine with compose (rev 3
 | Phase | Scope | Done when |
 |---|---|---|
 | **0. Honest gate** | §3 `unrunnable` classification, `unverified` verification, review cap, push override, vocabulary/UI. | Re-running job 1c6b9c8f parks with "3 checks couldn't run…" instead of reaching `ready_with_nits`. |
-| **1. Dependency layer** | Prepare stage skeleton, build container, deterministic installs, registry approval, shared dependency cache, probe as baseline. | An rsq-cloud `resq-management` job runs `vitest`, `tsc` and `eslint` for real, with no configuration beyond one registry approval. The second job skips installs. |
+| **1. Dependency layer** | Prepare stage skeleton, build container, deterministic installs, registry approval, shared dependency cache, probe as baseline. | An acme-cloud `admin-ui` job runs `vitest`, `tsc` and `eslint` for real, with no configuration beyond one registry approval. The second job skips installs. |
 | **2. Install broker** | `install_dependencies` during implement; cache rekeying. | An agent adds an npm package mid-job and the checks see it. |
 | **3. Environment agent and recipes** | Writable build container, agent tools, recipe recording, clean rebuild, Keep / Propose / Discard, recipe templates. | `stream-processor-rs` (ffmpeg, ONNX, LLVM) becomes runnable through the agent once; the next job uses the kept recipe with no agent. |
 | **4. Services and build secrets** | `[[services]]`, private-registry tokens. | A backend suite needing Postgres runs; a private npm scope installs. |

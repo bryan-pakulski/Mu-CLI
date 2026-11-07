@@ -6,8 +6,8 @@ deleted without a replacement and nothing was skipped.
 
 ## Jobs TUI theme shim
 
-- `tests/test_jobs_tui.py:361` — `"\x1b[1;38;2;122;162;247m mucli jobs" in tc` (planos `#7aa2f7`) → `theme.sgr("accent bold", "truecolor")` equals the SGR computed from `semantic(theme(), "accent")` and prefixes the logo — the jobs logo is bold accent in truecolor.
-- `tests/test_jobs_tui.py:366` — `"38;2;224;175;104" in tc` (planos warn `#e0af68`) → `theme.sgr("warn", "truecolor") in tc` and `TOKENS["warn"][0] == semantic(theme(), "attention")` — "needs you" uses the attention colour.
+- `tests/test_jobs_tui.py:361` — `"\x1b[1;38;2;122;162;247m mucli jobs" in tc` (old `#7aa2f7`) → `theme.sgr("accent bold", "truecolor")` equals the SGR computed from `semantic(theme(), "accent")` and prefixes the logo — the jobs logo is bold accent in truecolor.
+- `tests/test_jobs_tui.py:366` — `"38;2;224;175;104" in tc` (old warn `#e0af68`) → `theme.sgr("warn", "truecolor") in tc` and `TOKENS["warn"][0] == semantic(theme(), "attention")` — "needs you" uses the attention colour.
 - `tests/test_jobs_tui.py:637` — `pt_style("accent bold", "truecolor") == "fg:#7aa2f7 bold"` → `== f"fg:{semantic(theme(), 'accent')} bold"`; added `color_mode({"TERM": "xterm-256color"}) == "256"` — prompt_toolkit styles come from tokens; colour detection gains 256 (spec §6.1).
 - `tests/test_jobs_tui.py:678` — `TICK_S == 0.120` → `TICK_S == vocabulary spinner interval_ms / 1000` (150ms) and `SPINNER == vocabulary spinner frames` (`◌○◎●`) — the spinner and tick come from the shared vocabulary.
 - `tests/test_job_status_vocabulary_parity.py:44` — Python tables read from `theme.STATUS`, `theme._STATE_STATUS`, `theme._STATE_LABEL` → read from `mu.design.load_vocabulary()` (`status`, `job_state`) and assert `theme.STATUS` matches it — the terminal reads the shared vocabulary (B8). Web/mobile parsing unchanged.

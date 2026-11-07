@@ -17,7 +17,7 @@ Wash's tokens, colour, type, motion and accessibility rules are unchanged.
 ## 0. Why "Wash"
 
 Mucli started as an internal dev tool: a Tokyo-Night dark palette, GitHub-style
-light mode, and many layers of restyling ("planos", "crystal", "clarity",
+light mode, and many layers of restyling ("crystal", "clarity",
 "refinement") on top of one another. Each surface drifted. The terminal
 `ok` green is `#9ece6a`, web is `#73c991`. Mobile has two component kits. The
 job status table is copied into four places, and the copies already disagree.

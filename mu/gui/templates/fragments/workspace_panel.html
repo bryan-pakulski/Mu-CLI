@@ -1,0 +1,453 @@
+{#- Workspace view: an editor-style layout. An activity bar picks the sidebar (Explorer,
+    Source control, History, Hotspots, Notes, Board in feature mode); files, diffs, commits
+    and the hotspot map open as editor tabs; a status bar carries the branch and the caret.
+    Narrow panels show the sidebar or the editor, one at a time. State lives in
+    Alpine.store("workspace") (static/js/workspace.js); the explorer tree reuses $store.files. -#}
+<aside class="mode-panel workspace-panel ws"
+       data-mode="workspace"
+       x-show="$store.mode.active === 'workspace'"
+       x-init="$store.workspace.observe($el)"
+       :data-narrow="$store.workspace.narrow ? '' : null"
+       :data-sidebar="$store.workspace.showSidebar ? 'open' : 'closed'"
+       x-transition.opacity.duration.200ms>
+
+    {#- Activity bar -#}
+    <nav class="ws-activity" aria-label="Workspace views">
+        <template x-for="a in $store.workspace.activities" :key="'ws-act-' + a.id">
+            <button type="button" class="ws-activity__btn"
+                    :aria-pressed="$store.workspace.activity === a.id && $store.workspace.showSidebar ? 'true' : 'false'"
+                    :data-current="$store.workspace.activity === a.id ? '' : null"
+                    :title="a.label" :aria-label="a.label + (a.count ? ', ' + a.count + ' changes' : '')"
+                    @click="$store.workspace.setActivity(a.id)">
+                <svg class="w-icon" aria-hidden="true" focusable="false"><use :href="'/static/icons/wash.svg#' + a.icon"></use></svg>
+                <span class="ws-activity__badge" x-show="a.count" x-text="a.count > 99 ? '99+' : a.count" aria-hidden="true"></span>
+            </button>
+        </template>
+        <span class="ws-activity__spacer"></span>
+        <button type="button" class="ws-activity__btn" @click="$store.workspace.refresh()" title="Refresh" aria-label="Refresh">
+            <svg class="w-icon" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-refresh-cw"></use></svg>
+        </button>
+        <button type="button" class="ws-activity__btn workspace-zen-toggle"
+                @click="$store.workspace.setZen(!$store.workspace.zen)"
+                :aria-pressed="$store.workspace.zen ? 'true' : 'false'"
+                :title="$store.workspace.zen ? 'Leave zen mode (Esc)' : 'Zen mode'"
+                :aria-label="$store.workspace.zen ? 'Leave zen mode' : 'Zen mode'">
+            <svg class="w-icon" aria-hidden="true" focusable="false"><use :href="'/static/icons/wash.svg#' + ($store.workspace.zen ? 'i-minimize-2' : 'i-maximize-2')"></use></svg>
+        </button>
+    </nav>
+
+    {#- Sidebar -#}
+    <section class="ws-side" :aria-label="$store.workspace.activityLabel">
+        <header class="ws-side__head">
+            <h2 class="ws-side__title" x-text="$store.workspace.activityLabel"></h2>
+            <div class="ws-side__tools" x-show="$store.workspace.activity === 'explorer'">
+                <button type="button" class="ws-icon-btn" title="New file" aria-label="New file" @click="$store.files.startNew(false)">
+                    <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-file"></use></svg>
+                </button>
+                <button type="button" class="ws-icon-btn" title="New folder" aria-label="New folder" @click="$store.files.startNew(true)">
+                    <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-folder"></use></svg>
+                </button>
+            </div>
+            <button type="button" class="ws-icon-btn" x-show="$store.workspace.narrow && $store.workspace.docs.length"
+                    title="Back to the editor" aria-label="Back to the editor" @click="$store.workspace.showEditor()">
+                <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-x"></use></svg>
+            </button>
+        </header>
+
+        <div class="w-banner ws-side__error" data-tone="danger" role="alert" x-show="$store.workspace.error">
+            <span class="w-banner__glyph" aria-hidden="true">✗</span>
+            <p class="w-banner__msg" x-text="$store.workspace.error"></p>
+        </div>
+        <div class="ws-progress" role="status" x-show="$store.workspace.loading" aria-label="Loading"></div>
+
+        {#- Explorer: the workspace tree at any depth. -#}
+        <div class="ws-side__body" x-show="$store.workspace.activity === 'explorer'">
+            <template x-if="!$store.files.roots.length && !$store.files.loading">
+                <p class="ws-side__empty">No workspace attached. Attach a folder from the session menu.</p>
+            </template>
+            <form class="ws-tree__prompt" x-show="$store.files.newPrompt" @submit.prevent="$store.files.confirmNew()">
+                <input class="w-input" data-size="sm" aria-label="Name"
+                       :placeholder="$store.files.newPrompt && $store.files.newPrompt.isDir ? 'folder name' : 'file name'"
+                       x-effect="$store.files.newPrompt && $nextTick(() => $el.focus())"
+                       @keydown.escape="$store.files.cancelNew()"
+                       :value="$store.files.newPrompt ? $store.files.newPrompt.name : ''"
+                       @input="$store.files.newPrompt.name = $event.target.value">
+            </form>
+            <template x-for="group in $store.workspace.treeRows" :key="'root-' + group.root.path">
+                <div class="ws-tree" role="tree" :aria-label="group.root.name">
+                    <div class="ws-tree__root" x-text="group.root.name" :title="group.root.path"></div>
+                    <template x-for="row in group.rows" :key="row.path">
+                        <button type="button" class="ws-tree__row" role="treeitem"
+                                :style="'--depth:' + row.depth"
+                                :aria-expanded="row.isDir ? String(row.open) : null"
+                                :aria-current="$store.workspace.activeDoc && $store.workspace.activeDoc?.path === row.path ? 'true' : null"
+                                :data-selected="$store.files.selectedPath === row.path ? '' : null"
+                                :title="row.path"
+                                @click="$store.workspace.treeClick(row)">
+                            <span class="ws-tree__chev" aria-hidden="true">
+                                <svg class="w-icon" data-size="sm" x-show="row.isDir" focusable="false"><use :href="'/static/icons/wash.svg#' + (row.open ? 'i-chevron-down' : 'i-chevron-right')"></use></svg>
+                            </span>
+                            <svg class="w-icon ws-file-icon" data-size="sm" aria-hidden="true" focusable="false" :data-c="row.hue" :data-dir="row.isDir ? '' : null"><use :href="'/static/icons/wash.svg#' + (row.isDir ? (row.open ? 'i-folder-open' : 'i-folder') : 'i-file')"></use></svg>
+                            <span class="ws-tree__name" x-text="row.name"></span>
+                        </button>
+                    </template>
+                </div>
+            </template>
+        </div>
+
+        {#- Source control: the working tree against HEAD. -#}
+        <div class="ws-side__body" x-show="$store.workspace.activity === 'scm'">
+            <template x-if="$store.workspace.status">
+                <div>
+                    <p class="ws-branch">
+                        <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-git-branch"></use></svg>
+                        <span class="mono" x-text="$store.workspace.status.branch || 'detached'"></span>
+                    </p>
+                    <div class="ws-group">
+                        <span>Changes</span>
+                        <span class="w-count" x-text="$store.workspace.status.files.length"></span>
+                    </div>
+                    <p class="ws-side__empty" x-show="!$store.workspace.status.files.length">Working tree clean.</p>
+                    <ul class="ws-list" aria-label="Changed files">
+                        <template x-for="f in $store.workspace.changeRows" :key="'chg-' + f.path">
+                            <li>
+                                <button type="button" class="ws-change"
+                                        :aria-current="$store.workspace.activeId === 'diff:' + f.path ? 'true' : null"
+                                        :data-status="f.status" :title="f.path + ' — ' + f.status"
+                                        :aria-label="f.path + ', ' + f.status"
+                                        @click="$store.workspace.openChange(f)">
+                                    <svg class="w-icon ws-file-icon" data-size="sm" aria-hidden="true" focusable="false" :data-c="f.hue"><use href="/static/icons/wash.svg#i-file"></use></svg>
+                                    <span class="ws-change__name" x-text="f.name"></span>
+                                    <span class="ws-change__dir" x-text="f.dir"></span>
+                                    <span class="ws-change__stat mono" x-show="f.add || f.del">
+                                        <span class="ws-add" x-text="'+' + f.add"></span>
+                                        <span class="ws-del" x-text="'−' + f.del"></span>
+                                    </span>
+                                    <span class="ws-letter" :data-status="f.status" x-text="f.letter" aria-hidden="true"></span>
+                                </button>
+                            </li>
+                        </template>
+                    </ul>
+                    <p class="ws-side__empty" x-show="$store.workspace.status.truncated">The diff is too large to show in full.</p>
+                </div>
+            </template>
+        </div>
+
+        {#- History: the flow graph with compact commit rows; a commit opens as a tab. -#}
+        <div class="ws-side__body ws-history" x-show="$store.workspace.activity === 'history'">
+            <input type="search" class="w-input ws-search" data-size="sm" placeholder="Filter by message, author or SHA"
+                   aria-label="Filter commits" x-model="$store.workspace.commitQuery">
+            <ol class="ws-log" aria-label="Commits, newest first">
+                <template x-for="c in $store.workspace.commitRows" :key="c.sha">
+                    <li class="ws-log__row" :data-dim="c.dim ? '' : null"
+                        :aria-current="$store.workspace.isOpenCommit(c) ? 'true' : null">
+                        <span class="ws-log__graph" x-html="$store.workspace.graphSvg(c.row)"></span>
+                        <button type="button" class="ws-log__main" @click="$store.workspace.openCommit(c)"
+                                :title="c.subject + '\n' + c.short + ' · ' + c.author + ' · ' + c.date">
+                            <template x-for="r in c.refs" :key="c.sha + r.kind + r.name">
+                                <span class="workspace-ref" :data-kind="r.kind" x-text="r.name"></span>
+                            </template>
+                            <span class="ws-log__subject" x-text="c.subject"></span>
+                            <span class="ws-log__meta" x-text="MuWorkspace.relativeTime(c.date)"></span>
+                        </button>
+                    </li>
+                </template>
+            </ol>
+            <p class="ws-side__empty" x-show="!$store.workspace.loading && !$store.workspace.commits.length && !$store.workspace.error">No commits yet.</p>
+            <button type="button" class="w-btn ws-more" data-size="sm" data-variant="ghost" x-show="$store.workspace.moreCommits && $store.workspace.commits.length"
+                    @click="$store.workspace.loadHistory()">Load older commits</button>
+        </div>
+
+        {#- Hotspots: the time window and files ranked by churn; the map opens as a tab. -#}
+        <div class="ws-side__body" x-show="$store.workspace.activity === 'hotspots'">
+            <div class="w-segmented ws-days" data-size="sm" role="group" aria-label="Time window">
+                <template x-for="d in [30, 90, 365]" :key="'days-' + d">
+                    <button type="button" class="w-segmented__option" :aria-pressed="$store.workspace.churnDays === d ? 'true' : 'false'"
+                            @click="$store.workspace.setChurnDays(d)" x-text="d + ' days'"></button>
+                </template>
+            </div>
+            <p class="ws-side__empty" x-show="$store.workspace.churn"
+               x-text="$store.workspace.churn ? $store.workspace.churn.commits + ' commits · ' + $store.workspace.churn.files.length + ' files changed' : ''"></p>
+            <button type="button" class="ws-group ws-group--link" @click="$store.workspace.openHotspots()">
+                <span>Churn map</span>
+                <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-arrow-right"></use></svg>
+            </button>
+            <div class="ws-group"><span>Top files</span></div>
+            <ol class="ws-list" aria-label="Files ranked by lines changed">
+                <template x-for="f in $store.workspace.hotRanked" :key="'rank-' + f.path">
+                    <li>
+                        <button type="button" class="ws-rank" @click="$store.workspace.openHot({ ...f, isDir: false })"
+                                :aria-current="$store.workspace.hotFile && $store.workspace.hotFile?.path === f.path ? 'true' : null"
+                                :title="f.path + '\n' + f.churn + ' lines · ' + f.commits + ' commits'">
+                            <span class="ws-rank__path" x-text="f.path"></span>
+                            <span class="ws-rank__bar" aria-hidden="true"><span :data-heat="MuWorkspace.heat(f.commits, ($store.workspace.hotTree?.commits || 1))"
+                                  :style="'width:' + (100 * f.churn / ($store.workspace.hotRanked[0]?.churn || 1)) + '%'"></span></span>
+                            <span class="ws-rank__num mono" x-text="f.churn"></span>
+                        </button>
+                    </li>
+                </template>
+            </ol>
+            <p class="ws-side__empty" x-show="$store.workspace.churn && !$store.workspace.churn.files.length">No changes in this window.</p>
+        </div>
+
+        {#- Notes: a scratch pad per session, saved as you type. -#}
+        <div class="ws-side__body ws-notes" x-show="$store.workspace.activity === 'notes'">
+            <textarea class="ws-notes__text" aria-label="Notes" placeholder="Ideas, todos, links…" spellcheck="true"
+                      x-model="$store.workspace.notes" @input="$store.workspace.notesChanged()"></textarea>
+        </div>
+
+        {#- Board: the active feature's tasks by column (feature mode only). -#}
+        <div class="ws-side__body" x-show="$store.workspace.activity === 'board'">
+            <template x-if="$store.workspace.board">
+                <div>
+                    <p class="ws-side__empty" x-text="$store.workspace.board.feature ? $store.workspace.board.feature.title + ' · ' + $store.workspace.board.feature.status : 'No active feature. Propose a plan in feature mode.'"></p>
+                    <template x-for="col in $store.workspace.board.columns" :key="'col-' + col.id">
+                        <section class="ws-board__col" :data-column="col.id">
+                            <div class="ws-group"><span x-text="col.title"></span> <span class="w-count" x-text="col.tasks.length"></span></div>
+                            <ul class="ws-list">
+                                <template x-for="t in col.tasks" :key="'task-' + t.id">
+                                    <li class="ws-task" :data-status="t.status">
+                                        <span class="mono ws-task__id" x-text="'T' + t.id"></span>
+                                        <span class="ws-task__title" x-text="t.title"></span>
+                                        <span class="mono ws-task__meta" x-show="t.criteria_total" x-text="t.criteria_met + '/' + t.criteria_total"></span>
+                                    </li>
+                                </template>
+                            </ul>
+                        </section>
+                    </template>
+                </div>
+            </template>
+        </div>
+    </section>
+
+    {#- Editor -#}
+    <section class="ws-main" aria-label="Editor">
+        <div class="ws-tabs" role="tablist" aria-label="Open documents" x-show="$store.workspace.docs.length">
+            <template x-for="d in $store.workspace.docs" :key="'tab-' + d.id">
+                <div class="ws-tab" role="presentation"
+                     :data-active="$store.workspace.activeId === d.id ? '' : null"
+                     :data-dirty="$store.workspace.isDirty(d) ? '' : null"
+                     @auxclick.prevent="$event.button === 1 && $store.workspace.close(d.id, $event)">
+                    <button type="button" class="ws-tab__main" role="tab"
+                            :aria-selected="$store.workspace.activeId === d.id ? 'true' : 'false'"
+                            :title="d.path || d.title"
+                            @click="$store.workspace.activate(d.id)">
+                        <svg class="w-icon ws-file-icon" data-size="sm" aria-hidden="true" focusable="false"
+                             :data-c="d.kind === 'file' || d.kind === 'diff' ? MuWorkspace.fileHue(d.path) : null">
+                            <use :href="'/static/icons/wash.svg#' + ({ file: 'i-file', diff: 'i-git-pull-request', commit: 'i-history', hotspots: 'i-activity' })[d.kind]"></use>
+                        </svg>
+                        <span class="ws-tab__title" x-text="d.title"></span>
+                        <span class="ws-tab__hint" x-show="d.kind === 'diff'">(changes)</span>
+                    </button>
+                    <button type="button" class="ws-tab__close" :aria-label="'Close ' + d.title" title="Close"
+                            @click.stop="$store.workspace.close(d.id, $event)">
+                        <span class="ws-tab__dot" aria-hidden="true"></span>
+                        <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-x"></use></svg>
+                    </button>
+                </div>
+            </template>
+        </div>
+
+        <template x-if="$store.workspace.activeDoc">
+            <div class="ws-crumbs">
+                <nav class="ws-crumbs__path" aria-label="Location">
+                    <template x-for="(c, i) in $store.workspace.crumbs($store.workspace.activeDoc)" :key="'crumb-' + i">
+                        <span class="ws-crumbs__seg">
+                            <svg class="w-icon" data-size="sm" x-show="i" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-chevron-right"></use></svg>
+                            <span x-text="c"></span>
+                        </span>
+                    </template>
+                </nav>
+                <div class="ws-crumbs__tools">
+                    <template x-if="$store.workspace.activeDoc?.kind === 'file'">
+                        <button type="button" class="w-btn" data-size="sm" data-variant="primary"
+                                x-show="!$store.workspace.activeDoc?.readOnly"
+                                :disabled="!$store.workspace.isDirty($store.workspace.activeDoc)"
+                                @click="$store.workspace.save($store.workspace.activeDoc)" title="Save (Ctrl+S)">Save</button>
+                    </template>
+                    <template x-if="$store.workspace.activeDoc?.kind === 'diff' && $store.workspace.activeDoc?.status !== 'deleted'">
+                        <button type="button" class="w-btn" data-size="sm" data-variant="ghost"
+                                @click="$store.workspace.openFile($store.workspace.activeDoc?.path)">Open file</button>
+                    </template>
+                    <template x-if="$store.workspace.activeDoc?.kind === 'commit'">
+                        <button type="button" class="w-btn" data-size="sm" data-variant="primary"
+                                @click="$store.workspace.askAbout($store.workspace.activeDoc?.commit)">Ask in chat</button>
+                    </template>
+                </div>
+            </div>
+        </template>
+
+        <div class="ws-docs">
+            {#- Nothing open -#}
+            <div class="ws-welcome" x-show="!$store.workspace.activeDoc">
+                <svg class="w-icon ws-welcome__glyph" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-file-text"></use></svg>
+                <p>Open a file from the Explorer, or a change from Source control.</p>
+                <div class="ws-welcome__actions">
+                    <button type="button" class="w-btn" data-size="sm" data-variant="ghost" @click="$store.workspace.setActivity('explorer')">Explorer</button>
+                    <button type="button" class="w-btn" data-size="sm" data-variant="ghost" @click="$store.workspace.setActivity('scm')">Source control</button>
+                    <button type="button" class="w-btn" data-size="sm" data-variant="ghost" @click="$store.workspace.setActivity('history')">History</button>
+                </div>
+            </div>
+
+            <template x-for="d in $store.workspace.docs" :key="'doc-' + d.id">
+                <div class="ws-doc" role="tabpanel" :data-kind="d.kind" x-show="$store.workspace.activeId === d.id">
+
+                    {#- File: line numbers, a highlighted backdrop and a transparent textarea over it. -#}
+                    <template x-if="d.kind === 'file'">
+                        <div class="ws-code" :style="'--ws-gutter-ch:' + Math.max(3, String(d.lines).length)" :data-readonly="d.readOnly ? '' : null">
+                            <div class="ws-code__active" aria-hidden="true" :style="'--ws-line:' + (d.line - 1)"></div>
+                            <pre class="ws-code__gutter" aria-hidden="true" x-text="$store.workspace.gutter(d)"></pre>
+                            <div class="ws-code__stack">
+                                <pre class="ws-code__hl hljs" aria-hidden="true"><code x-html="d.html"></code></pre>
+                                <textarea class="ws-code__input" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"
+                                          :aria-label="'Contents of ' + d.title"
+                                          :readonly="d.readOnly || !d.loaded"
+                                          x-model="d.content"
+                                          @input="$store.workspace.edited(d); $store.workspace.caret(d, $el)"
+                                          @keyup="$store.workspace.caret(d, $el)"
+                                          @click="$store.workspace.caret(d, $el)"
+                                          @focus="$store.workspace.caret(d, $el)"
+                                          @keydown.ctrl.s.prevent="$store.workspace.save(d)"
+                                          @keydown.meta.s.prevent="$store.workspace.save(d)"
+                                          @keydown.tab.prevent="$el.setRangeText('    ', $el.selectionStart, $el.selectionEnd, 'end'); $el.dispatchEvent(new Event('input'))"></textarea>
+                            </div>
+                        </div>
+                    </template>
+
+                    {#- Diff of one changed file. -#}
+                    <template x-if="d.kind === 'diff'">
+                        <div class="ws-diff">
+                            <div x-html="d.html"></div>
+                            <p class="ws-doc__note" x-show="d.truncated">The diff is too large to show in full.</p>
+                        </div>
+                    </template>
+
+                    {#- Commit: message, files with +/− bars, the highlighted diff. -#}
+                    <template x-if="d.kind === 'commit'">
+                        <div class="ws-commit">
+                            <header class="ws-commit__head">
+                                <h3 class="ws-commit__title" x-text="d.commit.subject"></h3>
+                                <p class="ws-commit__meta">
+                                    <span class="mono" x-text="d.commit.short"></span>
+                                    <span x-text="d.commit.author"></span>
+                                    <span x-text="MuWorkspace.relativeTime(d.commit.date)" :title="d.commit.date"></span>
+                                    <template x-for="r in (d.commit.refs || [])" :key="'cr-' + r.kind + r.name">
+                                        <span class="workspace-ref" :data-kind="r.kind" x-text="r.name"></span>
+                                    </template>
+                                </p>
+                                <p class="ws-commit__body" x-show="d.commit.body" x-text="d.commit.body"></p>
+                            </header>
+                            <ul class="ws-list ws-commit__files" aria-label="Files in this commit">
+                                <template x-for="(f, i) in d.files" :key="'cf-' + f.path">
+                                    <li>
+                                        <button type="button" class="ws-change" :title="f.path"
+                                                @click="$el.closest('.ws-doc').querySelectorAll('.w-diff__file')[i]?.scrollIntoView({ block: 'start', behavior: 'smooth' })">
+                                            <svg class="w-icon ws-file-icon" data-size="sm" aria-hidden="true" focusable="false" :data-c="MuWorkspace.fileHue(f.path)"><use href="/static/icons/wash.svg#i-file"></use></svg>
+                                            <span class="ws-change__name" x-text="MuWorkspace.baseName(f.path)"></span>
+                                            <span class="ws-change__dir" x-text="f.path.split('/').slice(0, -1).join('/')"></span>
+                                            <span class="ws-bar" aria-hidden="true">
+                                                <span class="ws-bar__add" :style="'width:' + (100 * f.add / d.max) + '%'"></span>
+                                                <span class="ws-bar__del" :style="'width:' + (100 * f.del / d.max) + '%'"></span>
+                                            </span>
+                                            <span class="ws-change__stat mono"><span class="ws-add" x-text="'+' + f.add"></span> <span class="ws-del" x-text="'−' + f.del"></span></span>
+                                        </button>
+                                    </li>
+                                </template>
+                            </ul>
+                            <div class="ws-diff" x-html="d.html"></div>
+                            <p class="ws-doc__note" x-show="d.commit.truncated">Diff truncated.</p>
+                        </div>
+                    </template>
+
+                    {#- Hotspots: treemap (area = lines changed, colour = commits touching it). -#}
+                    <template x-if="d.kind === 'hotspots'">
+                        <div class="ws-hot">
+                            <nav class="workspace-crumbs" aria-label="Folder">
+                                <template x-for="(c, i) in $store.workspace.hotCrumbs" :key="'hc-' + c.path">
+                                    <span>
+                                        <span class="ws-muted" x-show="i" aria-hidden="true">/</span>
+                                        <button type="button" class="ws-link mono" x-text="c.name"
+                                                :aria-current="c.path === $store.workspace.hotPath ? 'page' : null"
+                                                @click="$store.workspace.hotPath = c.path; $store.workspace.hotFile = null"></button>
+                                    </span>
+                                </template>
+                            </nav>
+                            <div class="workspace-treemap" role="list" aria-label="Changed files and folders by lines changed"
+                                 x-show="$store.workspace.hotTiles.length">
+                                <template x-for="t in $store.workspace.hotTiles" :key="'tile-' + t.path">
+                                    <button type="button" class="workspace-tile" role="listitem" :data-heat="t.heat"
+                                            :data-dir="t.isDir ? '' : null" :data-big="t.big ? '' : null"
+                                            :aria-pressed="$store.workspace.hotFile && $store.workspace.hotFile?.path === t.path ? 'true' : 'false'"
+                                            :style="'left:' + t.x + '%;top:' + t.y + '%;width:' + t.w + '%;height:' + t.h + '%'"
+                                            :aria-label="t.path + (t.isDir ? ' folder, ' + t.files + ' files' : '') + ', ' + t.churn + ' lines changed, ' + t.commits + ' commits'"
+                                            :title="t.path + '\n' + t.churn + ' lines · ' + t.commits + ' commits' + (t.isDir ? ' (hottest file) · ' + t.files + ' files' : ' · ' + t.authors + ' authors')"
+                                            @click="$store.workspace.openHot(t)">
+                                        <span class="workspace-tile__name" x-text="t.name + (t.isDir ? '/' : '')"></span>
+                                        <span class="workspace-tile__num mono" x-show="t.big" x-text="t.churn"></span>
+                                    </button>
+                                </template>
+                            </div>
+                            <p class="workspace-legend" x-show="$store.workspace.hotTiles.length">
+                                Area: lines added + deleted · colour: commits (log scale, merges excluded)
+                                <span class="workspace-legend__scale" aria-hidden="true"><template x-for="h in [1,2,3,4,5]" :key="'lg-' + h"><span :data-heat="h"></span></template></span>
+                            </p>
+                            <template x-if="$store.workspace.hotFile">
+                                <div class="ws-hot__file">
+                                    <div class="ws-hot__file-head">
+                                        <h3 class="ws-commit__title mono" x-text="$store.workspace.hotFile?.path"></h3>
+                                        <button type="button" class="w-btn" data-size="sm" data-variant="ghost"
+                                                @click="$store.workspace.openFile($store.workspace.churn?.root + '/' + $store.workspace.hotFile?.path)">Open file</button>
+                                    </div>
+                                    <p class="ws-commit__meta"
+                                       x-text="$store.workspace.hotFile?.commits + ' commits · +' + $store.workspace.hotFile?.added + ' −' + $store.workspace.hotFile?.deleted + ' · ' + $store.workspace.hotFile?.authors + ' authors · last ' + MuWorkspace.relativeTime($store.workspace.hotFile?.last)"></p>
+                                    <ol class="ws-list" aria-label="Commits touching this file">
+                                        <template x-for="c in $store.workspace.fileLog" :key="'fl-' + c.sha">
+                                            <li>
+                                                <button type="button" class="ws-change" @click="$store.workspace.showCommit(c)">
+                                                    <span class="ws-change__name" x-text="c.subject"></span>
+                                                    <span class="ws-change__dir mono" x-text="c.short"></span>
+                                                    <span class="ws-change__stat" x-text="MuWorkspace.relativeTime(c.date)"></span>
+                                                </button>
+                                            </li>
+                                        </template>
+                                    </ol>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </template>
+        </div>
+    </section>
+
+    {#- Status bar -#}
+    <footer class="ws-status" aria-label="Status">
+        <button type="button" class="ws-status__item" @click="$store.workspace.setActivity('scm')" title="Source control"
+                x-show="$store.workspace.status">
+            <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-git-branch"></use></svg>
+            <span x-text="$store.workspace.status ? ($store.workspace.status.branch || 'detached') : ''"></span>
+            <span x-show="$store.workspace.status && $store.workspace.status.files.length"
+                  x-text="$store.workspace.status ? '· ' + $store.workspace.status.files.length + ' changed' : ''"></span>
+        </button>
+        <span class="ws-status__item" x-show="$store.workspace.dirtyCount" x-text="$store.workspace.dirtyCount + ' unsaved'"></span>
+        <span class="ws-status__spacer"></span>
+        <template x-if="$store.workspace.activeDoc && $store.workspace.activeDoc?.kind === 'file'">
+            <span class="ws-status__group">
+                <span class="ws-status__item" x-show="$store.workspace.activeDoc?.readOnly"
+                      x-text="'Read-only' + ($store.workspace.activeDoc?.why ? ': ' + $store.workspace.activeDoc?.why : '')"></span>
+                <span class="ws-status__item" x-text="'Ln ' + $store.workspace.activeDoc?.line + ', Col ' + $store.workspace.activeDoc?.col"></span>
+                <span class="ws-status__item" x-text="$store.workspace.activeDoc?.lines + ' lines'"></span>
+                <span class="ws-status__item" x-text="MuWorkspace.languageLabel($store.workspace.activeDoc?.lang)"></span>
+            </span>
+        </template>
+        <template x-if="$store.workspace.activeDoc && ($store.workspace.activeDoc?.kind === 'diff')">
+            <span class="ws-status__group">
+                <span class="ws-status__item" x-text="$store.workspace.activeDoc?.status"></span>
+                <span class="ws-status__item"><span class="ws-add" x-text="'+' + $store.workspace.activeDoc?.add"></span> <span class="ws-del" x-text="'−' + $store.workspace.activeDoc?.del"></span></span>
+                <span class="ws-status__item" x-text="MuWorkspace.languageLabel(MuWorkspace.languageFor($store.workspace.activeDoc?.path))"></span>
+            </span>
+        </template>
+        <span class="ws-status__item" x-show="$store.workspace.activity === 'notes' && $store.workspace.notesState"
+              x-text="$store.workspace.notesState === 'saving' ? 'Notes saving…' : 'Notes saved'"></span>
+    </footer>
+</aside>

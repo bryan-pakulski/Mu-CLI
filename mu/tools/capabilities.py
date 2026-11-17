@@ -54,6 +54,7 @@ CHAT_TOOLS = frozenset(
         "send_thread_message",
         "acknowledge_thread_message",
         "wait_for_thread_reply",
+        "park_thread",
         "claim_thread_paths",
         "release_thread_paths",
         "handoff_thread_paths",

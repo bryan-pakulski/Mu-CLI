@@ -323,13 +323,11 @@ async def send_message(request: Request, payload: Dict[str, Any]):
     session_type = str(session.variables.get("session_type", "workspace") or "workspace").lower()
 
     # Commands are deliberately permitted while the model works: they are
-    # operational controls (for example /status or /interrupt), whereas a
-    # second natural-language turn would race the active agent loop.
+    # operational controls (for example /status or /interrupt). A message sent
+    # while the model works is an interim message: it waits in the session's
+    # inbox and joins the running turn at its next step (mu.session.interim).
     if busy.is_set() and not text.startswith("/"):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Session {name!r} already has a turn in flight.",
-        )
+        return await _queue_interim(request, session, name, text, attachments)
 
     if attachments and session_type != "container":
         session.stage_attachment_ids(
@@ -369,7 +367,9 @@ async def send_message(request: Request, payload: Dict[str, Any]):
     return await launch_turn(request.app, session, agent_text, attachments=attachments)
 
 
-async def launch_turn(app, session, text: str, *, attachments: Optional[list] = None) -> Dict[str, Any]:
+async def launch_turn(
+    app, session, text: str, *, attachments: Optional[list] = None, interim_ids: Optional[list] = None,
+) -> Dict[str, Any]:
     """Run one agent turn for ``session`` in the background.
 
     The caller has checked the session is not busy. Every client learns the
@@ -382,8 +382,10 @@ async def launch_turn(app, session, text: str, *, attachments: Optional[list] = 
     busy = app.state.session_busy_for(name)
     bus = app.state.bus
     session_type = str(session.variables.get("session_type", "workspace") or "workspace").lower()
+    # ``interim_ids``: the turn answers interim messages clients already show.
     await bus.publish(
-        {"kind": "turn_started", "text": text, "attachments": attachments, "session_name": name}
+        {"kind": "turn_started", "text": text, "attachments": attachments, "session_name": name,
+         **({"interim_ids": list(interim_ids)} if interim_ids else {})}
     )
 
     if session_type == "container":
@@ -495,6 +497,7 @@ async def launch_turn(app, session, text: str, *, attachments: Optional[list] = 
                 await bus.publish({"kind": "history_refresh", "session_name": name})
             finally:
                 busy.clear()
+            await _follow_up_interim(app, session)
 
         asyncio.create_task(_drive_container())
         return {
@@ -530,6 +533,7 @@ async def launch_turn(app, session, text: str, *, attachments: Optional[list] = 
             await bus.publish(
                 {"kind": "error", "text": f"send failed: {exc}", "session_name": name}
             )
+        await _follow_up_interim(app, session)
 
     asyncio.create_task(_drive())
     return {
@@ -539,6 +543,64 @@ async def launch_turn(app, session, text: str, *, attachments: Optional[list] = 
         # Round-31 F35: JS-safe If-Match token for optimistic concurrency.
         "revision": js_safe_revision(getattr(session.session_manager, "revision", 0) or 0),
     }
+
+
+async def _queue_interim(request: Request, session, name: str, text: str, attachments: list) -> Dict[str, Any]:
+    from mu.session.interim import inbox_for
+
+    from .workspace_code import expand_commit_refs
+
+    if attachments:
+        raise HTTPException(
+            status_code=409,
+            detail="Attachments can't join a running turn. Send them when the turn ends.",
+        )
+    agent_text = await asyncio.to_thread(expand_commit_refs, session, text)
+    try:
+        item = inbox_for(session).queue(agent_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # Clients show what the user typed; the agent gets the expanded text.
+    shown = {**item, "text": text}
+    await request.app.state.bus.publish({"kind": "interim_queued", "item": shown, "session_name": name})
+    return {"accepted": True, "queued": True, "interim": shown, "session_name": name}
+
+
+async def _follow_up_interim(app, session) -> None:
+    """Messages still waiting when a turn ends start the next turn.
+
+    Container turns run in the worker, which never sees the host inbox, and a
+    message can arrive after the loop's last delivery point; neither is lost.
+    """
+    from mu.session.interim import inbox_for
+
+    items = inbox_for(session).drain()
+    if not items:
+        return
+    name = session.session_manager.current_session_name
+    await app.state.bus.publish({"kind": "interim_delivered", "items": items, "session_name": name})
+    await launch_turn(app, session, "\n\n".join(i["text"] for i in items), interim_ids=[i["id"] for i in items])
+
+
+@router.get("/interim")
+async def list_interim(request: Request, session_name: str = ""):
+    from mu.session.interim import inbox_for
+
+    session = _resolve_session(request, session_name.strip() or None)
+    return {"items": inbox_for(session).pending()}
+
+
+@router.delete("/interim/{item_id}")
+async def cancel_interim(request: Request, item_id: str, session_name: str = ""):
+    from mu.session.interim import inbox_for
+
+    session = _resolve_session(request, session_name.strip() or None)
+    item = inbox_for(session).cancel(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="That message was already delivered.")
+    name = session.session_manager.current_session_name
+    await request.app.state.bus.publish({"kind": "interim_cancelled", "id": item_id, "session_name": name})
+    return {"ok": True, "id": item_id}
 
 
 @router.post("/interrupt")
@@ -639,13 +701,19 @@ async def stream_events(request: Request, session: str | None = None):
     thread_group_id = None
     if session:
         try:
-            from mu.session.manager import SessionManager
+            import os
+
+            from mu.gui.routers import sessions as _sessions
+            from mu.gui.routers._session_summary import read_session_card
             from mu.threads.model import ensure_thread_meta
 
-            _data = SessionManager().read_session_data(session)
-            if isinstance(_data, dict):
+            # Every (re)connect resolves the thread group. Read the cached card
+            # fields: decoding the whole document here blocked the event loop
+            # on each session switch.
+            _path = os.path.join(_sessions._safe_session_dir(session), "session.json")
+            if os.path.isfile(_path):
                 thread_group_id = ensure_thread_meta(
-                    session, _data.get("thread_meta")
+                    session, read_session_card(_path).get("thread_meta")
                 ).group_id
         except Exception:
             thread_group_id = None

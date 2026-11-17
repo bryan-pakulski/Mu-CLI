@@ -427,7 +427,7 @@ export interface OrchAttentionEvent {
 export function subscribeToOrchestrationAttention(onEvent: (event: OrchAttentionEvent) => void): SSESubscription {
   return subscribeToEvents({
     onMessage: event => { if (event.kind === 'orchestration_attention') onEvent(event as unknown as OrchAttentionEvent); },
-  }, { path: '/api/events', sessionName: null });
+  }, { path: '/api/events', sessionName: null, kinds: ['orchestration_attention'] });
 }
 
 /** A notification for an attention event, or null when it needs no human (dispatch toggles, routine states). */

@@ -9,11 +9,12 @@
 //             open or a running thread
 // Fleet-chat and job sessions never appear (the server filters them).
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { describeSessionLoadError, formatSessionLoadProblem, sessionsApi, type SessionSummary } from '../../api/sessions';
 import { threadsApi, type ThreadStatus, type ThreadSummary } from '../../api/threads';
 import { useConnectionStore } from '../../store/connection';
+import { forgetTranscripts } from '../../hooks/useChatSession';
 import { usePromptStore } from '../../store/prompts';
 import { useTheme } from '../../theme/ThemeContext';
 import { spacing } from '../../theme/tokens';
@@ -88,7 +89,11 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   const [createThread, setCreateThread] = useState(false);
   const [menu, setMenu] = useState<{ title: string; items: MenuItem[] } | null>(null);
 
+  // One list request at a time: a slow server never has polls stacked behind each other.
+  const loadingRef = useRef(false);
   const load = useCallback(async (spinner = true) => {
+    if (loadingRef.current && !spinner) return;
+    loadingRef.current = true;
     try {
       if (spinner) setLoading(true);
       const current = useConnectionStore.getState().activeSessionName;
@@ -102,6 +107,7 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      loadingRef.current = false;
       setLoading(false);
       setRefreshing(false);
     }
@@ -110,7 +116,8 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   useEffect(() => {
     if (!visible) return undefined;
     void load();
-    const poll = setInterval(() => void load(false), 3_000);
+    // The list only refreshes while the app is in front.
+    const poll = setInterval(() => { if (AppState.currentState !== 'background' && AppState.currentState !== 'inactive') void load(false); }, 3_000);
     return () => clearInterval(poll);
   }, [activeSessionName, load, visible]);
 
@@ -119,13 +126,35 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   const open = async (name: string) => {
     if (name === activeSessionName) { onClose(); return; }
     if (switching) return;
-    setSwitching(name);
-    onClose();
-    try {
-      const session = sessions.find(s => s.name === name);
-      if (!session?.is_loaded) await sessionsApi.load(name, undefined, undefined, { timeoutMs: 30_000 });
-      else await sessionsApi.focus(name, { timeoutMs: 8_000 });
+    const session = sessions.find(s => s.name === name);
+    if (session?.is_loaded) {
+      // A loaded session opens at once: every request names its session, so the server's focus
+      // pointer follows in the background.
+      const previous = activeSessionName;
       setActiveSession(name);
+      onClose();
+      void (async () => {
+        try {
+          try {
+            await sessionsApi.focus(name, { timeoutMs: 8_000 });
+          } catch {
+            // Unloaded since the list was read: load it instead.
+            await sessionsApi.load(name, undefined, undefined, { timeoutMs: 30_000 });
+          }
+        } catch (cause) {
+          if (useConnectionStore.getState().activeSessionName === name) setActiveSession(previous);
+          const problem = describeSessionLoadError(cause);
+          Alert.alert(problem.title, formatSessionLoadProblem(problem));
+        }
+      })();
+      return;
+    }
+    // Loading takes a while: the drawer stays open on the row's “Opening…” until it is ready.
+    setSwitching(name);
+    try {
+      await sessionsApi.load(name, undefined, undefined, { timeoutMs: 30_000 });
+      setActiveSession(name);
+      onClose();
     } catch (cause) {
       const problem = describeSessionLoadError(cause);
       Alert.alert(problem.title, formatSessionLoadProblem(problem));
@@ -148,7 +177,7 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   const remove = (session: SessionSummary) => {
     Alert.alert('Delete session?', `Permanently delete “${session.name}”?`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: async () => { await sessionsApi.delete(session.name); void load(); } },
+      { text: 'Delete', style: 'destructive', onPress: async () => { await sessionsApi.delete(session.name); forgetTranscripts(session.name); void load(); } },
     ]);
   };
 
@@ -171,6 +200,7 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
           if (session.is_loaded) await sessionsApi.unload(session.name);
           if (roster && activeSessionName) await threadsApi.remove(roster.thread_id, activeSessionName, { timeoutMs: 12_000 });
           else await sessionsApi.delete(session.name);
+          forgetTranscripts(session.name);
           void load();
         } catch (cause) {
           Alert.alert('Thread could not be deleted', cause instanceof Error ? cause.message : String(cause));

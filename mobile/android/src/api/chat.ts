@@ -1,7 +1,13 @@
 import { api } from './client';
 
+/** A message sent while a turn runs; it joins the turn at its next step (mu.session.interim). */
+export interface InterimItem { id: string; text: string; source?: string; at?: number }
+
 export interface ChatSendResponse {
   accepted: boolean;
+  /** True when the session was busy and the text was queued as an interim message. */
+  queued?: boolean;
+  interim?: InterimItem;
   kind: string;
   session_name: string;
   /**
@@ -40,6 +46,10 @@ export const chatApi = {
       session_name: sessionName,
       attachment_ids: attachmentIds,
     }),
+  cancelInterim: (id: string, sessionName?: string) =>
+    api.delete<{ ok: boolean; id: string }>(`/api/chat/interim/${encodeURIComponent(id)}`, { query: { session_name: sessionName } }),
+  listInterim: (sessionName?: string) =>
+    api.get<{ items: InterimItem[] }>('/api/chat/interim', { query: { session_name: sessionName } }),
   interrupt: (sessionName?: string) =>
     api.post<Record<string, unknown>>('/api/chat/interrupt', { session_name: sessionName }),
   getCommands: () => api.get<{ commands: CommandSpec[] }>('/api/chat/commands'),

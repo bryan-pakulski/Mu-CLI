@@ -1623,6 +1623,9 @@ class Session:
                     run_origin=self._thread_run_origin,
                     runtime_id=self._thread_runtime_id,
                 )
+                if self._thread_run_origin == "user":
+                    # The user picked this thread up again: it is active, not parked.
+                    coordinator.unpark(self.thread_meta.thread_id)
 
                 def _renew_thread_lease():
                     while not lease_stop.wait(30.0):

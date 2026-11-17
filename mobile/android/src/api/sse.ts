@@ -33,9 +33,14 @@ export interface SSEOptions {
   path?: string;
   decode?: (value: unknown) => StreamEvent | null;
   reconnectDelayMs?: number;
+  /**
+   * The only event kinds this subscriber reads. When every subscriber of a stream names its
+   * kinds, payloads that mention none of them are dropped before they are parsed.
+   */
+  kinds?: readonly string[];
 }
 
-type Subscriber = { handlers: SSEHandlers; decode?: SSEOptions['decode'] };
+type Subscriber = { handlers: SSEHandlers; decode?: SSEOptions['decode']; kinds?: readonly string[] };
 
 type Stream = {
   key: string;
@@ -55,6 +60,15 @@ let appState: AppStateStatus = AppState.currentState;
 let appStateSubscription: { remove: () => void } | null = null;
 
 const isForeground = () => appState !== 'background' && appState !== 'inactive';
+
+/** False when no subscriber can want this payload: all of them named kinds and none appears in it. */
+function wanted(stream: Stream, data: string): boolean {
+  for (const sub of stream.subscribers) {
+    if (!sub.kinds) return true;
+    for (const kind of sub.kinds) if (data.includes(`"${kind}"`)) return true;
+  }
+  return false;
+}
 
 function connection() {
   // Lazy: avoids a require cycle with the store, and always reads the newest server.
@@ -113,7 +127,8 @@ function connect(stream: Stream) {
   const headers: Record<string, string> = { Accept: 'text/event-stream', ...authHeaders(base) };
   if (stream.lastEventId) headers['Last-Event-ID'] = stream.lastEventId;
   // pollingInterval 0: our foreground-aware loop owns reconnection (no second, hidden loop).
-  const next = new EventSource(streamUrl(base, stream.path, stream.session), { headers, pollingInterval: 0 });
+  // timeoutBeforeConnection 0: the library otherwise waits 500ms before every connection.
+  const next = new EventSource(streamUrl(base, stream.path, stream.session), { headers, pollingInterval: 0, timeoutBeforeConnection: 0 });
   stream.source = next;
 
   next.addEventListener('open', () => {
@@ -126,6 +141,7 @@ function connect(stream: Stream) {
   next.addEventListener('message', event => {
     if (stream.source !== next || !event.data) return;
     if (event.lastEventId) stream.lastEventId = String(event.lastEventId);
+    if (!wanted(stream, event.data)) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(event.data);
@@ -167,7 +183,7 @@ export function subscribeToEvents(handlers: SSEHandlers, options: SSEOptions = {
   const key = `${path}|${session || ''}`;
   ensureAppStateListener();
   let stream = streams.get(key);
-  const subscriber: Subscriber = { handlers, decode: options.decode };
+  const subscriber: Subscriber = { handlers, decode: options.decode, kinds: options.kinds };
   if (!stream) {
     stream = {
       key, path, session: session || null, subscribers: new Set(), source: null, open: false, lastEventId: null,
@@ -197,7 +213,9 @@ export function subscribeToEvents(handlers: SSEHandlers, options: SSEOptions = {
 }
 
 export function subscribeToKind(kind: string, onEvent: (data: Record<string, unknown>) => void, options?: SSEOptions): SSESubscription {
-  return subscribeToEvents({ onMessage: event => { if (event.kind === kind) onEvent(event); } }, options);
+  // A decoder may derive `kind`, so the raw-payload pre-check only applies without one.
+  return subscribeToEvents({ onMessage: event => { if (event.kind === kind) onEvent(event); } },
+    options?.decode ? options : { kinds: [kind], ...options });
 }
 
 /** Reconnect every open stream now (after pairing or a server change). */

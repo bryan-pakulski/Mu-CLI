@@ -45,7 +45,9 @@ def _install_trace_gzip(app: Any) -> None:
     a few hundred KB for mobile clients.
     """
     if _GZipMiddleware is not None:
-        app.add_middleware(_GZipMiddleware, minimum_size=1024)
+        # A middling level: level 9 (the default) spent ~3x the CPU on the event
+        # loop for a few percent smaller responses; history pages are ~1 MB of JSON.
+        app.add_middleware(_GZipMiddleware, minimum_size=1024, compresslevel=4)
 
 # Round-44 F7/F8: response bounds. A single run of a long session can hold
 # tens of thousands of iterations; the combined session endpoint merges

@@ -265,6 +265,12 @@ class ThreadCoordinator:
                 );
                 """
             )
+            # Parking (park/unpark) postdates the first journals; add its columns in place.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(threads)")}
+            if "parked_at" not in columns:
+                conn.execute("ALTER TABLE threads ADD COLUMN parked_at REAL")
+            if "park_note" not in columns:
+                conn.execute("ALTER TABLE threads ADD COLUMN park_note TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """INSERT INTO group_meta(key, value) VALUES('schema_version', '1')
                    ON CONFLICT(key) DO UPDATE SET value=excluded.value
@@ -309,27 +315,31 @@ class ThreadCoordinator:
             raise ThreadCoordinatorError("session name must not be empty")
         now = _now()
         created = False
+        title = _scrub_optional(meta.title, limit=120)
         with self._connect() as conn:
-            created = conn.execute(
-                "SELECT 1 FROM threads WHERE thread_id=?", (meta.thread_id,)
-            ).fetchone() is None
-            conn.execute(
-                """
-                INSERT INTO threads(thread_id, session_name, title, created_at, updated_at)
-                VALUES(?, ?, ?, ?, ?)
-                ON CONFLICT(thread_id) DO UPDATE SET
-                    session_name=excluded.session_name,
-                    title=excluded.title,
-                    updated_at=excluded.updated_at
-                """,
-                (
-                    meta.thread_id,
-                    name,
-                    _scrub_optional(meta.title, limit=120),
-                    meta.created_at,
-                    now,
-                ),
+            existing = conn.execute(
+                "SELECT session_name, title FROM threads WHERE thread_id=?", (meta.thread_id,)
+            ).fetchone()
+            created = existing is None
+            # Rosters re-register every member on every poll; a row that is
+            # already registered as-is must not cost a write and an fsync.
+            unchanged = (
+                existing is not None
+                and existing["session_name"] == name
+                and existing["title"] == title
             )
+            if not unchanged:
+                conn.execute(
+                    """
+                    INSERT INTO threads(thread_id, session_name, title, created_at, updated_at)
+                    VALUES(?, ?, ?, ?, ?)
+                    ON CONFLICT(thread_id) DO UPDATE SET
+                        session_name=excluded.session_name,
+                        title=excluded.title,
+                        updated_at=excluded.updated_at
+                    """,
+                    (meta.thread_id, name, title, meta.created_at, now),
+                )
         if created:
             self.record_event(
                 "thread_registered",
@@ -472,6 +482,36 @@ class ThreadCoordinator:
             payload={"status": clean_status, "goal": clean_goal},
         )
         self._emit("thread_status", thread_id=thread_id, status=clean_status)
+
+    def park(self, thread_id: str, note: str = "") -> dict[str, Any]:
+        """Mark a thread as finished for now: peer messages no longer wake it,
+        except answers to its own messages and path conflicts."""
+        now = _now()
+        clean = _scrub_optional(note, limit=500)
+        with self._connect() as conn:
+            updated = conn.execute(
+                "UPDATE threads SET parked_at=?, park_note=?, updated_at=? WHERE thread_id=?",
+                (now, clean, now, thread_id),
+            ).rowcount
+        if not updated:
+            raise ThreadCoordinatorError("unknown thread")
+        self.record_event("thread_parked", actor_thread_id=thread_id, payload={"note": clean})
+        self._emit("thread_parked", thread_id=thread_id, parked=True, note=clean)
+        return self.get_thread(thread_id) or {}
+
+    def unpark(self, thread_id: str) -> bool:
+        """Make a parked thread wakeable again; False when it was not parked."""
+        now = _now()
+        with self._connect() as conn:
+            updated = conn.execute(
+                """UPDATE threads SET parked_at=NULL, park_note='', updated_at=?
+                   WHERE thread_id=? AND parked_at IS NOT NULL""",
+                (now, thread_id),
+            ).rowcount
+        if updated:
+            self.record_event("thread_unparked", actor_thread_id=thread_id)
+            self._emit("thread_parked", thread_id=thread_id, parked=False, note="")
+        return bool(updated)
 
     def heartbeat(self, thread_id: str, runtime_id: str, *, ttl: float = 300.0) -> bool:
         now = _now()
@@ -631,23 +671,40 @@ class ThreadCoordinator:
                     body, _json(paths), now,
                 ),
             )
+            # Whether the message starts a turn on an idle recipient. An update
+            # never does: it waits for the recipient's next turn. A parked
+            # recipient (finished, waiting for news) wakes only for an answer to
+            # its own message or a path conflict over a claim it still holds.
+            parked = conn.execute(
+                "SELECT parked_at FROM threads WHERE thread_id=?", (recipient_thread_id,)
+            ).fetchone()["parked_at"]
+            answers_recipient = bool(reply_to) and conn.execute(
+                "SELECT 1 FROM messages WHERE message_id=? AND sender_thread_id=?",
+                (reply_to, recipient_thread_id),
+            ).fetchone() is not None
+            wakes = kind != "update" and (
+                parked is None or answers_recipient or kind == "path_conflict"
+            )
             # One pending wake per target is enough; its turn receives every
             # still-open message. New messages while it is busy remain open
             # and are injected on the next provider iteration.
-            pending = conn.execute(
-                """SELECT wake_id FROM wake_requests
-                   WHERE target_thread_id=? AND status IN ('pending','claimed')
-                   ORDER BY created_at LIMIT 1""",
-                (recipient_thread_id,),
-            ).fetchone()
-            if pending is None:
-                conn.execute(
-                    """INSERT INTO wake_requests(wake_id, target_thread_id,
-                       message_id, created_at) VALUES(?, ?, ?, ?)""",
-                    (wake_id, recipient_thread_id, message_id, now),
-                )
+            if not wakes:
+                wake_id = None
             else:
-                wake_id = pending["wake_id"]
+                pending = conn.execute(
+                    """SELECT wake_id FROM wake_requests
+                       WHERE target_thread_id=? AND status IN ('pending','claimed')
+                       ORDER BY created_at LIMIT 1""",
+                    (recipient_thread_id,),
+                ).fetchone()
+                if pending is None:
+                    conn.execute(
+                        """INSERT INTO wake_requests(wake_id, target_thread_id,
+                           message_id, created_at) VALUES(?, ?, ?, ?)""",
+                        (wake_id, recipient_thread_id, message_id, now),
+                    )
+                else:
+                    wake_id = pending["wake_id"]
             self._record_event_conn(
                 conn,
                 "thread_message",
@@ -664,6 +721,7 @@ class ThreadCoordinator:
             )
         value = self.get_message(message_id) or {}
         value["wake_id"] = wake_id
+        value["wakes_recipient"] = wake_id is not None
         self._emit(
             "thread_message",
             thread_id=sender_thread_id,
@@ -1119,6 +1177,9 @@ class ThreadCoordinator:
                 "goal": str(item.get("current_goal") or "")[:240],
                 "claimed_paths": item.get("claimed_paths", [])[:12],
             }
+            if item.get("parked_at"):
+                # Finished for now: send it updates, not requests, unless you must.
+                summary["parked"] = item.get("park_note") or True
             line = "peer=" + _json(summary)
             if len("\n".join(lines + [line])) > max_chars:
                 break
@@ -1143,7 +1204,7 @@ class ThreadCoordinator:
         if delivered:
             lines.append(
                 "Respond with send_thread_message(reply_to=message_id) or explicitly "
-                "acknowledge_thread_message when no reply is needed."
+                "acknowledge_thread_message when no reply is needed (always for kind=update)."
             )
             self.mark_delivered(thread_id, delivered)
         return "\n".join(lines) if len(lines) > 2 else ""

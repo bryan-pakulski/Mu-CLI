@@ -561,3 +561,58 @@ def test_thread_list_api_shows_only_the_users_threads(tmp_path, monkeypatch):
     names = [t["session_name"] for t in TestClient(app).get("/api/threads?session_name=parent").json()["threads"]]
 
     assert sorted(names) == ["docs", "parent", "parser-fix"]
+
+
+# Parking and updates: finished threads are not woken by news that doesn't need them.
+
+def test_an_update_never_wakes_the_peer_but_reaches_its_next_turn(tmp_path):
+    coordinator, parent, child = _register_pair(tmp_path)
+    sent = coordinator.send_message(parent.thread_id, child.thread_id, "Docs batch done", kind="update")
+    assert sent["wakes_recipient"] is False
+    assert coordinator.claim_wake("runtime-test") is None
+    assert "Docs batch done" in coordinator.context_block(child.thread_id)
+
+
+def test_a_parked_thread_sleeps_through_requests_but_wakes_for_answers_and_conflicts(tmp_path):
+    coordinator, parent, child = _register_pair(tmp_path)
+    question = coordinator.send_message(child.thread_id, parent.thread_id, "Which schema version?")
+    coordinator.claim_wake("runtime-other")  # the parent's wake, not under test
+    coordinator.park(child.thread_id, "waiting for the schema answer")
+
+    assert coordinator.send_message(parent.thread_id, child.thread_id, "FYI: rebased")["wakes_recipient"] is False
+    assert coordinator.claim_wake("runtime-test") is None
+
+    answer = coordinator.send_message(parent.thread_id, child.thread_id, "Version 3", reply_to=question["message_id"])
+    assert answer["wakes_recipient"] is True
+    wake = coordinator.claim_wake("runtime-test")
+    assert wake and wake["target_thread_id"] == child.thread_id
+    coordinator.finish_wake(wake["wake_id"])
+
+    conflict = coordinator.send_message(parent.thread_id, child.thread_id, "I need parser.py", kind="path_conflict")
+    assert conflict["wakes_recipient"] is True
+
+
+def test_unparking_makes_requests_wake_again_and_peers_see_who_is_parked(tmp_path):
+    coordinator, parent, child = _register_pair(tmp_path)
+    coordinator.park(child.thread_id, "done; waiting for review")
+    assert "waiting for review" in coordinator.context_block(parent.thread_id)
+    assert coordinator.unpark(child.thread_id) is True
+    assert coordinator.unpark(child.thread_id) is False
+    assert "waiting for review" not in coordinator.context_block(parent.thread_id)
+    assert coordinator.send_message(parent.thread_id, child.thread_id, "Please review")["wakes_recipient"] is True
+
+
+def test_the_park_thread_tool_parks_and_unparks_the_calling_thread(tmp_path):
+    from mu.tools.thread.handlers import park_thread, send_thread_message
+
+    coordinator, parent, child = _register_pair(tmp_path)
+    context = SimpleNamespace(session=SimpleNamespace(thread_coordinator=coordinator, thread_meta=child))
+    assert park_thread({"note": "finished"}, context)["ok"] is True
+    assert coordinator.get_thread(child.thread_id)["parked_at"]
+
+    sender = SimpleNamespace(session=SimpleNamespace(thread_coordinator=coordinator, thread_meta=parent))
+    result = send_thread_message({"target_thread_id": child.thread_id, "content": "status: green", "kind": "update"}, sender)
+    assert result["ok"] is True and result["data"]["wakes_recipient"] is False
+
+    assert park_thread({"parked": False}, context)["ok"] is True
+    assert not coordinator.get_thread(child.thread_id)["parked_at"]

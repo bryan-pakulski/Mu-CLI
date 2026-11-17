@@ -109,3 +109,40 @@ it('reports malformed payloads instead of dropping them silently', () => {
   expect(onMessage).not.toHaveBeenCalled();
   sub.close();
 });
+
+it('connects without the library\'s half-second wait', () => {
+  const sub = subscribeToEvents({});
+  expect((mockSources[0].options as unknown as { timeoutBeforeConnection?: number }).timeoutBeforeConnection).toBe(0);
+  sub.close();
+});
+
+it('does not parse payloads no subscriber reads when all of them name their kinds', () => {
+  const seen = jest.fn();
+  const onError = jest.fn();
+  const sub = subscribeToEvents({ onMessage: seen, onError }, { path: '/api/events', sessionName: null, kinds: ['orchestration_attention'] });
+  // Another session's token, and a payload that would not even parse: both pass by unread.
+  mockSources[0].emit('message', { data: JSON.stringify({ kind: 'assistant_delta', text: 'hi' }), lastEventId: '4' });
+  mockSources[0].emit('message', { data: '{"kind": "assistant_delta", broken' });
+  expect(seen).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
+  mockSources[0].emit('message', { data: '{"kind": "orchestration_attention", "detail": "orchestration_approval"}', lastEventId: '5' });
+  expect(seen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'orchestration_attention', detail: 'orchestration_approval' }));
+
+  // A subscriber that reads everything on the same stream gets everything again.
+  const all = jest.fn();
+  const other = subscribeToEvents({ onMessage: all }, { path: '/api/events', sessionName: null });
+  mockSources[0].emit('message', { data: JSON.stringify({ kind: 'assistant_delta', text: 'hi' }) });
+  expect(all).toHaveBeenCalledWith(expect.objectContaining({ kind: 'assistant_delta' }));
+  other.close();
+  sub.close();
+});
+
+it('still resumes from the last event it skipped', () => {
+  const sub = subscribeToEvents({}, { path: '/api/events', sessionName: null, kinds: ['orchestration_attention'] });
+  mockSources[0].emit('message', { data: JSON.stringify({ kind: 'assistant_delta' }), lastEventId: '9' });
+  mockSources[0].emit('error', { message: 'dropped' });
+  jest.advanceTimersByTime(20_000);
+  expect(mockSources[mockSources.length - 1].options.headers['Last-Event-ID']).toBe('9');
+  sub.close();
+});
+

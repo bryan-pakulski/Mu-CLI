@@ -86,7 +86,11 @@ test('the person\'s choice wins, persists, and opening a hidden thread re-opens 
     sessions.toggleFamily(family());
     assert.equal(sessions.isExpanded(family()), true);
     sessions.setExpanded('parent', false);
-    window.fetch = async () => ({ ok: false, json: async () => ({}) });
+    // The switch shows the session at once and loads its transcript while the server is asked
+    // to follow; here the server refuses the focus.
+    window.fetch = async url => (String(url).includes('/focus')
+        ? { ok: false, json: async () => ({}) }
+        : { ok: true, json: async () => ({ name: 'parser-fix', turns: [], start_index: 0, window_end: 0, total_turns: 0 }) });
     sessions.loaded = ['parser-fix'];
     await sessions.switchTo('parser-fix');
     assert.equal(sessions.expanded.parent, true);

@@ -312,7 +312,8 @@
                 if (current) {
                     if (chat.currentName !== current) chat.focus(current);
                     const slot = chat._slot(current);
-                    if (!slot.__authoritativeHydrated || !slot.historyHydrated) {
+                    // A load already under way (a switch started it) will hydrate the slot.
+                    if ((!slot.__authoritativeHydrated || !slot.historyHydrated) && !slot.historyLoading) {
                         await chat.loadHistory(current, { force: true });
                     }
                 }
@@ -321,11 +322,16 @@
 
             const originalSwitchTo = sessions.switchTo.bind(sessions);
             sessions.switchTo = async function (name) {
+                // The switch itself loads the session's history (always from the
+                // server, see loadHistory above). Load again afterwards only when
+                // that did not hydrate the slot, never as a matter of course.
+                chat._slot(name).__authoritativeHydrated = false;
                 const result = await originalSwitchTo(name);
                 if (this.current !== name) return result;
                 const slot = chat._slot(name);
-                slot.__authoritativeHydrated = false;
-                await chat.loadHistory(name, { force: true });
+                if (!slot.__authoritativeHydrated && !slot.historyLoading && !slot.pendingReload) {
+                    await chat.loadHistory(name, { force: true });
+                }
                 return result;
             };
 

@@ -7,7 +7,7 @@
 
 import React, { useCallback, useMemo } from 'react';
 import { StyleSheet, Text } from 'react-native';
-import MarkdownRenderer from 'react-native-markdown-display';
+import MarkdownRenderer, { MarkdownIt } from 'react-native-markdown-display';
 import { openExternalUrl } from '../api/urlSafety';
 import { useTheme } from '../theme/ThemeContext';
 import { scaleText } from './Text';
@@ -83,6 +83,9 @@ export function markdownRules(colors: WashColors, textScale = 100) {
 
 const Renderer = React.memo(MarkdownRenderer);
 
+// The library's own default, made once: left out, it builds a parser for every message it draws.
+const parser = MarkdownIt({ typographer: true });
+
 export function Markdown({ children, variant = 'chat' }: { children: string; variant?: MarkdownVariant }) {
   const { colors, textScale } = useTheme();
   const { solid, strength } = useGlass();
@@ -93,5 +96,5 @@ export function Markdown({ children, variant = 'chat' }: { children: string; var
     void openExternalUrl(url);
     return false;
   }, []);
-  return <Renderer style={style} rules={rules} onLinkPress={onLinkPress}>{children}</Renderer>;
+  return <Renderer style={style} rules={rules} onLinkPress={onLinkPress} markdownit={parser}>{children}</Renderer>;
 }

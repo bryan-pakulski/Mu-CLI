@@ -708,6 +708,12 @@
     .chat-body .w-stage-head::before { display: none; }
     .chat-body .w-stage-head { border-bottom: 1px solid var(--wash-hairline); background: transparent; }
 
+    /* ------------------------------------------------------------ interim messages (queued for the next step) */
+    .w-composer__queued { list-style: none; margin: 0 0 var(--wash-space-2); padding: 0; display: flex; flex-direction: column; gap: var(--wash-space-1); }
+    .w-composer__queued-item { display: flex; align-items: center; gap: var(--wash-space-2); min-width: 0; padding: var(--wash-space-1) var(--wash-space-2); border: 1px dashed var(--wash-hairline); border-radius: var(--wash-radius-sm); color: var(--wash-ink-2); }
+    .w-composer__queued-state { flex: none; font-size: var(--wash-type-caption-size); color: var(--wash-ink-3); }
+    .w-composer__queued-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
     /* ------------------------------------------------------------ list pane: sessions */
     html[data-embed] body.chat-body .w-shell > .mu-viewside {
         gap: 0;

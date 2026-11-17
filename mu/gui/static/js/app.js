@@ -183,6 +183,8 @@ document.addEventListener("alpine:init", () => {
             return {
                 turns: [],
                 busy: false,
+                // Interim messages waiting to join the running turn (mu.session.interim).
+                queued: [],
                 externalActive: false,
                 clock: 0,
                 // A history reload was requested while a turn was in flight
@@ -1748,7 +1750,8 @@ document.addEventListener("alpine:init", () => {
             const trimmed = (text || "").trim();
             const hasAttachments = Alpine.store("attachments").selectedIds(this.currentName).length > 0;
             if (!trimmed && !hasAttachments) return false;
-            return !this.busy || this.isSlashCommand(trimmed);
+            // While the model works, text is queued as an interim message; attachments wait.
+            return !this.busy || this.isSlashCommand(trimmed) || !hasAttachments;
         },
         scroll(force = false) {
             if (this._scrollRaf) return;
@@ -1775,7 +1778,7 @@ document.addEventListener("alpine:init", () => {
                 this.addError("Attachments cannot be sent with slash commands.", name);
                 return false;
             }
-            if (slot.busy && !isCommand) return false;
+            if (slot.busy && !isCommand) return this.queueInterim(text, name);
             this.followOutput = true;   // user sent → re-engage scroll-lock
             if (isCommand) this.addCommandStarted(text, name);
             else this.addUser(text, name, selected);
@@ -1812,6 +1815,49 @@ document.addEventListener("alpine:init", () => {
                 else { this.addError(`Network error: ${err}`, name); slot.busy = false; }
             }
             return true;
+        },
+        // A message sent while the model works waits and joins the turn at its next step.
+        async queueInterim(text, name) {
+            const slot = this._slot(name);
+            try {
+                const resp = await fetch("/api/chat/send", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ text, session_name: name }),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) { this.addError(data.detail || `send failed (${resp.status})`, name); return false; }
+                if (data.queued && data.interim) this._addQueued(slot, data.interim);
+                else if (data.accepted) { this.addUser(text, name); slot.busy = true; slot.busySince = Date.now(); }
+                this.followOutput = true;
+                return true;
+            } catch (err) {
+                this.addError(`Network error: ${err}`, name);
+                return false;
+            }
+        },
+        _addQueued(slot, item) {
+            if (!item || !item.id || slot.queued.some(q => q.id === item.id)) return;
+            slot.queued.push({ id: item.id, text: String(item.text || "") });
+        },
+        // Delivered interim messages become ordinary user messages in the transcript.
+        _interimDelivered(name, items) {
+            const slot = this._slot(name);
+            for (const item of items || []) {
+                const queued = slot.queued.find(q => q.id === item.id);
+                slot.queued = slot.queued.filter(q => q.id !== item.id);
+                this.addUser(queued ? queued.text : String(item.text || ""), name);
+            }
+        },
+        async cancelQueued(id, name = this.currentName) {
+            const slot = this._slot(name);
+            try {
+                const resp = await fetch(`/api/chat/interim/${encodeURIComponent(id)}?session_name=${encodeURIComponent(name || "")}`, { method: "DELETE" });
+                if (resp.ok || resp.status === 404) slot.queued = slot.queued.filter(q => q.id !== id);
+                if (resp.status === 404) Alpine.store("toast").show("Already delivered to the model", "info");
+            } catch (e) {
+                console.error("cancel interim", e);
+            }
         },
         async interrupt() {
             const name = this.currentName;
@@ -1868,6 +1914,16 @@ document.addEventListener("alpine:init", () => {
                     spinnerSlot = dst;
                 }
                 if (!this.currentName && data.name) this.currentName = data.name;
+                // Nothing changed since this slot was last rendered (the usual
+                // case when switching back to a session): keep the transcript
+                // on screen instead of re-rendering every message.
+                const signature = historySignature(data);
+                if (dst.historyHydrated && !dst.busy
+                    && dst.historySignature === signature
+                    && (dst.turns || []).length === dst.historyRenderedLength) {
+                    dst.pendingReload = false;
+                    return;
+                }
                 // Build the page outside Alpine reactivity and replace it once.
                 const rebuiltTurns = await this._historyTurnsToTimeline(data.turns, skey);
                 // The cooperative yields above permit a newer refresh to
@@ -1889,6 +1945,8 @@ document.addEventListener("alpine:init", () => {
                 dst.turns = rebuiltTurns;
                 this._groupIntermediateTurns(dst, previousTurns);
                 dst.historyHydrated = true;
+                dst.historySignature = signature;
+                dst.historyRenderedLength = (dst.turns || []).length;
                 if (!name || name === this.currentName) {
                     await this._afterHistoryRender(() => {
                         if (slot.historyFetchGen !== fetchGen) return;
@@ -2006,10 +2064,14 @@ document.addEventListener("alpine:init", () => {
         outcomes: {},   // name → {status: completed|error|interrupted, error, at}: how the last turn ended
         unseen: {},     // name → true: a background session finished a turn you have not looked at
         async load() {
+            const startedAt = performance.now();
             const r = await fetch("/api/sessions");
             const data = await r.json();
             this.list = data.sessions || [];
-            this.current = data.current;
+            // A list requested before a switch settled still names the old
+            // session as current; it must not pull focus back.
+            if (this._switchingTo) this.current = this._switchingTo;
+            else if (startedAt >= (this._switchedAt || 0)) this.current = data.current;
             this.loaded = data.loaded || [];
             this.busy = data.busy || [];
             this.outcomes = { ...(data.outcomes || {}), ...this._liveOutcomes() };
@@ -2134,7 +2196,43 @@ document.addEventListener("alpine:init", () => {
             // In-memory? Just refocus locally and ask the server to flip
             // its focus pointer. No page reload, so the previously-active
             // session keeps streaming its turn into its own slot.
+            const chat = Alpine.store("chat");
+            const previous = this.current;
+            const settle = () => {
+                if (this._switchingTo === name) this._switchingTo = null;
+                this._switchedAt = performance.now();
+            };
+            const back = () => {
+                settle();
+                if (this.current !== name) return;
+                this.current = previous;
+                if (chat.currentName === name && previous) chat.focus(previous);
+            };
+            const follow = () => {
+                // mode.load() refreshes the active mode's panel store
+                // via panelModes — no explicit teacher/feature call needed.
+                const mode = Alpine.store("mode").load();
+                Alpine.store("workPlan").load();
+                // Session-scoped safety state: approvals + plan mode.
+                Alpine.store("yolo").load();
+                Alpine.store("planMode").load();
+                // Model selector and thread roster of the new session.
+                return Promise.all([
+                    mode,
+                    Alpine.store("inspector").loadCurrentProvider(),
+                    Alpine.store("threads").load(name),
+                ]);
+            };
             if (this.isLoaded(name)) {
+                // Already in memory: show it now. The transcript this browser
+                // has rendered before appears at once and is refreshed
+                // underneath; the server's focus pointer follows. The
+                // previously-active session keeps streaming into its own slot.
+                this._switchingTo = name;
+                this.current = name;
+                this.markSeen(name);
+                chat.focus(name);
+                chat.loadHistory(name);
                 try {
                     const r = await fetch(`/api/sessions/${encodeURIComponent(name)}/focus`, {
                         method: "POST",
@@ -2144,29 +2242,17 @@ document.addEventListener("alpine:init", () => {
                         const problem = describeSessionLoadError(d, `Could not switch sessions (${r.status})`);
                         Alpine.store("toast").show(`${problem.title}
 ${problem.text}`, "error", 14000);
+                        back();
                         return;
                     }
                 } catch (e) {
                     Alpine.store("toast").show(`Could not switch sessions: ${e}`, "error");
+                    back();
                     return;
                 }
-                this.current = name;
-                this.markSeen(name);
-                Alpine.store("chat").focus(name);
-                // Ensure history is populated (it may be a session the
-                // browser has never rendered before, only resident in
-                // the daemon's cache).
-                Alpine.store("chat").loadHistory(name);
-                // mode.load() refreshes the active mode's panel store
-                // via panelModes — no explicit teacher/feature call needed.
-                Alpine.store("mode").load();
-                Alpine.store("workPlan").load();
-                // Session-scoped safety state: approvals + plan mode.
-                Alpine.store("yolo").load();
-                Alpine.store("planMode").load();
-                // Refresh model selector for the newly-focused session.
-                await Alpine.store("inspector").loadCurrentProvider();
-                await Alpine.store("threads").load(name);
+                settle();
+                if (this.current !== name) return;      // the person moved on meanwhile
+                await follow();
                 return;
             }
             // Not loaded yet — POST /load (which is idempotent).
@@ -2182,18 +2268,18 @@ ${problem.text}`, "error", 14000);
 ${problem.text}`, "error", 16000);
                 return;
             }
-            await this.load();
+            this._switchingTo = name;
             this.current = name;
+            if (!this.loaded.includes(name)) this.loaded = [...this.loaded, name];
             this.markSeen(name);
-            Alpine.store("chat").focus(name);
-            await Alpine.store("chat").loadHistory(name);
-            await Alpine.store("mode").load();
-            Alpine.store("workPlan").load();
-            Alpine.store("yolo").load();
-            Alpine.store("planMode").load();
-            // Refresh model selector for the newly-loaded session.
-            await Alpine.store("inspector").loadCurrentProvider();
-            await Alpine.store("threads").load(name);
+            chat.focus(name);
+            try {
+                // The transcript, the session list and the session's settings
+                // load side by side.
+                await Promise.all([chat.loadHistory(name), this.load(), follow()]);
+            } finally {
+                settle();
+            }
         },
         async remove(name) {
             const r = await fetch(`/api/sessions/${encodeURIComponent(name)}`, { method: "DELETE" });
@@ -2266,10 +2352,13 @@ ${problem.text}`, "error", 16000);
                 const r = await fetch("/api/threads?" + params.toString(), { cache: "no-store" });
                 const d = await r.json();
                 if (!r.ok) throw new Error(d.detail || `thread load failed (${r.status})`);
+                // Only a different group needs its activity from the start;
+                // a poll of the same group asks for what is new.
+                const fresh = d.thread_group_id !== this.groupId || !this.lastEventId;
                 this.groupId = d.thread_group_id;
                 this.currentThreadId = d.current_thread_id;
                 this.roster = d.threads || [];
-                await this.loadActivity(true);
+                await this.loadActivity(fresh);
             } catch (e) {
                 this.error = String(e || "thread load failed");
             } finally {
@@ -6196,6 +6285,21 @@ function typesetMathInScope(selector) {
     if (nodes.length) typesetMath(Array.from(nodes));
 }
 
+// A cheap fingerprint of a fetched history window (FNV-1a over its JSON):
+// equal fingerprints mean the server sent exactly what is already rendered.
+function historySignature(data) {
+    let text;
+    try {
+        text = JSON.stringify([data.start_index ?? 0, data.window_end ?? 0, data.total_turns ?? 0, data.turns || []]);
+    } catch (e) { return null; }
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193);
+    }
+    return `${text.length}:${hash >>> 0}`;
+}
+
 function bootSSE() {
     let hasConnectedBefore = false;
     let source = null;
@@ -6209,6 +6313,10 @@ function bootSSE() {
     // Round-48 F5: set while connect() deliberately replaces the stream
     // (focus change) so onerror doesn't schedule a retry loop.
     let reconnectIntentional = false;
+    // Set when the stream is replaced because focus moved to another session.
+    // That open is not a recovery from an outage: the switch itself loads the
+    // session, so the full resync below must not run a second time.
+    let refocusPending = false;
     const RECONNECT_BASE_MS = 1000;
     const RECONNECT_MAX_MS = 30000;
     // Round-17 F27: the ladder resets only after the connection has STAYED
@@ -6224,6 +6332,7 @@ function bootSSE() {
     function reconnectWithFocus() {
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         reconnectIntentional = true;
+        refocusPending = true;
         try {
             connect();
         } finally {
@@ -6296,7 +6405,15 @@ function bootSSE() {
             Alpine.store("prompts").resync();
             // On reconnect (not initial boot), re-sync state in case we
             // missed events while the connection was down.
-            if (hasConnectedBefore) {
+            const refocus = refocusPending;
+            refocusPending = false;
+            if (hasConnectedBefore && refocus) {
+                // The switch already started this session's history load. Only
+                // when that load finished before the stream opened could an
+                // event have fallen in between; then load once more.
+                const slot = chat._slot(chat.currentName);
+                if (!slot.historyLoading) chat.loadHistory();
+            } else if (hasConnectedBefore) {
                 chat.loadHistory();
                 Alpine.store("sessions").load();
                 refreshActivePanel();
@@ -6377,7 +6494,23 @@ function routeEvent(ev) {
     const isFocused = !name || name === chat.currentName;
     switch (ev.kind) {
         case "user_message": break;  // optimistic local turn; history refresh reconciles other clients
+        case "interim_queued":
+            chat._addQueued(slot, ev.item);
+            break;
+        case "interim_delivered":
+            chat._interimDelivered(name, ev.items);
+            break;
+        case "interim_cancelled":
+            slot.queued = slot.queued.filter(q => q.id !== ev.id);
+            break;
         case "turn_started":
+            // A follow-up turn for interim messages: they are already in the transcript.
+            if (ev.interim_ids && ev.interim_ids.length) {
+                slot.busy = true;
+                slot.busySince = Date.now();
+                chat._ensureBusyTrace(slot);
+                break;
+            }
             // A turn this tab did not send (another tab, or the loop panel's
             // Start / Resume): show the message and the working state.
             if (!slot.busy) {
@@ -6408,8 +6541,8 @@ function routeEvent(ev) {
             // or left a human-attention state. Update the badge and toast
             // newly-blocked jobs so the user learns without opening /work.
             const chat = Alpine.store("chat");
-            chat.jobAttentionCount = Number(data.count || 0);
-            const entered = Array.isArray(data.entered) ? data.entered : [];
+            chat.jobAttentionCount = Number(ev.count || 0);
+            const entered = Array.isArray(ev.entered) ? ev.entered : [];
             for (const job of entered.slice(0, 3)) {
                 const why = job.attention_reason ? ` (${String(job.attention_reason).replace(/_/g, " ")})` : "";
                 Alpine.store("toast").show(`Job needs you${why}: ${job.title || job.id}`, "info", 8000);
@@ -7430,10 +7563,13 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         } catch (e) { /* let the view reload */ }
     });
-    function pollVisible(storeName, interval) {
+    // viewOnly: data shown only in the chat view is not polled while another
+    // destination of the shell is on screen (the tab itself stays visible then).
+    function pollVisible(storeName, interval, viewOnly = false) {
         let pending = false;
         const refresh = async () => {
             if (document.hidden || pending) return;
+            if (viewOnly && window.MuLive && !window.MuLive.visible()) return;
             pending = true;
             try { await Alpine.store(storeName).load(); }
             finally { pending = false; }
@@ -7443,8 +7579,13 @@ document.addEventListener("DOMContentLoaded", () => {
         document.addEventListener('visibilitychange', poll);
     }
     pollVisible('sessions', 5000);
-    pollVisible('threads', 3000);
-    pollVisible('loop', 5000);
+    pollVisible('threads', 3000, true);
+    pollVisible('loop', 5000, true);
+    if (window.MuLive) window.MuLive.onChange(shown => {
+        if (!shown) return;
+        Alpine.store('threads').load();
+        Alpine.store('loop').load();
+    });
     // Live clock: bump while ANY session's turn is in flight so the
     // running trace header re-renders its elapsed time. (One global tick
     // is enough — we re-render every slot's clock; backgrounded ones

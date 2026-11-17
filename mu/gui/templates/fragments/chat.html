@@ -144,7 +144,7 @@
                                 <!-- Inside the activity row every step is listed; only the live trace animates. -->
                                 <template x-if="ct.role === 'trace'">
                                     <div class="trace w-trace" :class="{ running: $store.chat.isActiveTrace(ct) }"
-                                         x-html="renderToolCards(ct.events, { running: $store.chat.isActiveTrace(ct), now: $store.chat.clock, expanded: true })"></div>
+                                         x-html="renderToolCards(ct.events, { running: $store.chat.isActiveTrace(ct), now: $store.chat.isActiveTrace(ct) ? $store.chat.clock : 0, expanded: true })"></div>
                                 </template>
                                 <template x-if="ct.role === 'diff'">
                                     <div class="w-msg w-msg--diff" data-role="diff" x-html="WashDiff.renderDiffHTML(ct.unified, { maxLines: 60, collapsed: true })"></div>
@@ -187,7 +187,7 @@
             <!-- live / historical trace: tool cards, thinking, notes (G§9.8) -->
             <template x-if="t.role === 'trace'">
                 <div class="trace w-trace" :class="{ open: t.open, running: $store.chat.isActiveTrace(t) }"
-                     x-html="renderToolCards(t.events, { running: $store.chat.isActiveTrace(t), now: $store.chat.clock })"></div>
+                     x-html="renderToolCards(t.events, { running: $store.chat.isActiveTrace(t), now: $store.chat.isActiveTrace(t) ? $store.chat.clock : 0 })"></div>
             </template>
 
             <!-- proposed change (`diff` event) through the shared diff view -->
@@ -619,6 +619,17 @@
             </span>
         </template>
     </div>
+    {#- Interim messages: sent while the model works, waiting for its next step. -#}
+    <ul class="w-composer__queued" x-show="$store.chat.current().queued.length" x-cloak aria-label="Messages waiting for the model">
+        <template x-for="q in $store.chat.current().queued" :key="q.id">
+            <li class="w-composer__queued-item">
+                <span class="w-composer__queued-state" aria-hidden="true">Queued</span>
+                <span class="w-composer__queued-text" x-text="q.text" :title="q.text"></span>
+                <button type="button" class="w-btn" data-variant="ghost" data-size="sm"
+                        @click="$store.chat.cancelQueued(q.id)" :aria-label="'Cancel queued message: ' + q.text">Cancel</button>
+            </li>
+        </template>
+    </ul>
     <form class="w-composer__form" @submit.prevent="if ($store.chat.canSend($refs.input.value)) { $store.chat.send($refs.input.value); $refs.input.value=''; $refs.input.style.height='auto'; cc.close() }">
         <div class="composer-input-wrap w-composer__input">
             <!-- slash-command menu (level-2 popover above the caret) -->
@@ -907,7 +918,7 @@
     <div class="hint w-composer__hint" aria-live="polite">
         <span x-show="$store.chat.busy && $store.prompts.queue.length === 0" class="busy">
             <span class="w-inkdrop" data-size="sm" aria-hidden="true"></span>
-            <span>Working · Esc or ■ to stop</span>
+            <span>Working · messages you send join at the next step · Esc or ■ to stop</span>
         </span>
         <span x-show="$store.prompts.queue.length > 0" class="busy w-composer__hint-attention">
             <span aria-hidden="true">◆</span> Waiting for your answer above

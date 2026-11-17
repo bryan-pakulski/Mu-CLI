@@ -7,15 +7,19 @@ import * as Clipboard from 'expo-clipboard';
 
 const mockSend = jest.fn(async () => true);
 const mockStop = jest.fn();
+const mockCancelQueued = jest.fn(async () => undefined);
+let mockQueued: Array<{ id: string; text: string }> = [];
 let mockMessages: unknown[] = [];
 let mockStreaming = false;
 let mockReceipts: unknown[] = [];
 let mockHistoryLoading = false;
+let mockHistoryCached = false;
 jest.mock('../../src/hooks/useChatSession', () => ({
   useChatSession: () => ({
     messages: mockMessages, receipts: mockReceipts, setMessages: (fn: (m: unknown[]) => unknown[]) => { mockMessages = fn(mockMessages); }, streaming: mockStreaming,
-    waitingForFirstToken: false, historyLoading: mockHistoryLoading, historyProgress: 0.4, activityLabel: 'Thinking', sseConnected: true, error: null, artifactRevision: 0,
+    waitingForFirstToken: false, historyLoading: mockHistoryLoading, historyCached: mockHistoryCached, historyProgress: 0.4, activityLabel: 'Thinking', sseConnected: true, error: null, artifactRevision: 0,
     hasMore: false, loadingOlder: false, sendMessage: mockSend, stop: mockStop, retry: jest.fn(), loadOlderHistory: jest.fn(async () => 0),
+    queued: mockQueued, cancelQueued: mockCancelQueued,
   }),
 }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
@@ -40,8 +44,10 @@ const tool = (id: string, name: string, args: unknown, status = 'done', result =
 beforeEach(() => {
   jest.clearAllMocks();
   mockStreaming = false;
+  mockQueued = [];
   mockReceipts = [];
   mockHistoryLoading = false;
+  mockHistoryCached = false;
   mockMessages = [
     { id: 'u1', role: 'user', text: 'Fix the failing test' },
     { id: 'c1', role: 'collapse', text: '', collapseOpen: false, stats: { input: 30000, output: 2000, cost: 0.42, api_seconds: 9, wall_seconds: 12, tool_calls: 2 }, childTurns: [
@@ -147,6 +153,17 @@ it('shows one loading ring while a session loads, then the conversation once it 
   jest.useRealTimers();
 });
 
+it('shows no loading ring for a transcript restored from memory, and reveals it sooner', async () => {
+  jest.useFakeTimers();
+  mockHistoryCached = true;
+  const ui = renderChat();
+  expect(ui.queryByTestId('chat-loading')).toBeNull();
+  await act(async () => { jest.advanceTimersByTime(120); });
+  expect(ui.getByTestId('chat-transcript').props.style).not.toEqual(expect.objectContaining({ opacity: 0 }));
+  expect(ui.getByText('Fixed: the fixture was stale.')).toBeTruthy();
+  jest.useRealTimers();
+});
+
 it('marks the newest text of a running turn as a live status, and the finished answer as plain', () => {
   mockStreaming = true;
   const ui = renderChat();
@@ -160,4 +177,19 @@ it('marks the newest text of a running turn as a live status, and the finished a
   );
   expect(ui.queryByTestId('live-status-a1')).toBeNull();
   expect(ui.getByText('Fixed: the fixture was stale.')).toBeTruthy();
+});
+
+it('sends while the model works: the text is queued for its next step and can be cancelled', async () => {
+  mockStreaming = true;
+  mockQueued = [{ id: 'im-1', text: 'also check the docs' }];
+  const ui = renderChat();
+  // An empty box offers Stop; typing turns it into Send, which queues instead of interrupting.
+  expect(ui.getByTestId('composer-stop')).toBeTruthy();
+  fireEvent.changeText(ui.getByTestId('composer-input'), 'and the changelog');
+  await act(async () => { fireEvent.press(ui.getByTestId('composer-send')); });
+  expect(mockSend).toHaveBeenCalledWith('and the changelog', []);
+  expect(mockStop).not.toHaveBeenCalled();
+  expect(ui.getByText('also check the docs')).toBeTruthy();
+  await act(async () => { fireEvent.press(ui.getByTestId('queued-cancel-im-1')); });
+  expect(mockCancelQueued).toHaveBeenCalledWith('im-1');
 });

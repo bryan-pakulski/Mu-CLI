@@ -117,6 +117,10 @@ class WebUI(BaseUI):
         self._flush_deltas(force=True)
         self._publish_raw(event)
 
+    def interim_delivered(self, items) -> None:
+        """Interim messages joined the running turn (mu.session.interim.deliver_pending)."""
+        self._publish({"kind": "interim_delivered", "items": [dict(i) for i in items]})
+
     def publish_event(self, event: Dict[str, Any]) -> None:
         """Public event transport shared with the container worker bridge."""
         self._publish(event)

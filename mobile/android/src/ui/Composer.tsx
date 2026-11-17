@@ -117,8 +117,9 @@ export function Composer({
   valueRef.current = value;
   const mic = useMic(transcribe, text => onChangeText(valueRef.current.trim() ? `${valueRef.current.trimEnd()} ${text}` : text));
   const hasContent = value.trim().length > 0 || attachments.length > 0;
-  const showStop = !!busy && !isSlashCommand(value);
-  const canSend = hasContent && !disabled && (!busy || isSlashCommand(value));
+  // While busy: Stop with an empty box; with text, Send queues it as an interim message.
+  const showStop = !!busy && !hasContent;
+  const canSend = hasContent && !disabled;
   const planOn = !!foot?.plan?.on;
   const modeName = foot?.mode?.name || 'default';
   const modeTone = colors.mode[(modeName in modePigments ? modeName : 'default') as keyof typeof modePigments];

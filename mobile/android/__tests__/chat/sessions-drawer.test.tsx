@@ -3,7 +3,7 @@
 // unread counts, opening loads or focuses, and a thread is never deletable while it is the open one
 // or still running.
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 jest.mock('../../src/api/sessions', () => ({
@@ -79,6 +79,75 @@ it('lists threads under their session, and opens an unloaded session by loading 
   expect(onClose).toHaveBeenCalled();
 });
 
+it('opens a loaded session at once and moves the server\'s focus in the background', async () => {
+  const onClose = jest.fn();
+  let focused: () => void = () => undefined;
+  sessions.focus.mockImplementation(() => new Promise<void>(resolve => { focused = () => resolve(); }));
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={onClose} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByText('build')).toBeTruthy());
+  fireEvent.press(ui.getByText('build'));
+  // The server has not answered yet; the chat has already moved.
+  expect(useConnectionStore.getState().activeSessionName).toBe('build');
+  expect(onClose).toHaveBeenCalled();
+  expect(sessions.focus).toHaveBeenCalledWith('build', { timeoutMs: 8_000 });
+  expect(sessions.load).not.toHaveBeenCalled();
+  await act(async () => { focused(); });
+  expect(useConnectionStore.getState().activeSessionName).toBe('build');
+});
+
+it('loads a session the server unloaded since the list was read, and goes back when that fails too', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  sessions.focus.mockRejectedValue(new Error('404'));
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByText('build')).toBeTruthy());
+  await act(async () => { fireEvent.press(ui.getByText('build')); });
+  expect(sessions.load).toHaveBeenCalledWith('build', undefined, undefined, { timeoutMs: 30_000 });
+  expect(useConnectionStore.getState().activeSessionName).toBe('build');
+  expect(alert).not.toHaveBeenCalled();
+
+  act(() => { useConnectionStore.setState({ activeSessionName: 'main' } as never); });
+  sessions.load.mockRejectedValue(new Error('gone'));
+  await act(async () => { fireEvent.press(ui.getByText('build')); });
+  expect(alert).toHaveBeenCalled();
+  expect(useConnectionStore.getState().activeSessionName).toBe('main');
+  alert.mockRestore();
+});
+
+it('keeps the drawer on "Opening…" while an unloaded session loads', async () => {
+  const onClose = jest.fn();
+  let loaded: () => void = () => undefined;
+  sessions.load.mockImplementation(() => new Promise<void>(resolve => { loaded = () => resolve(); }));
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={onClose} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByText('old')).toBeTruthy());
+  await act(async () => { fireEvent.press(ui.getByText('old')); });
+  expect(ui.getByText('Opening…')).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(useConnectionStore.getState().activeSessionName).toBe('main');
+  await act(async () => { loaded(); });
+  expect(useConnectionStore.getState().activeSessionName).toBe('old');
+  expect(onClose).toHaveBeenCalled();
+});
+
+it('never stacks list requests behind a slow server', async () => {
+  jest.useFakeTimers();
+  let answer: () => void = () => undefined;
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await act(async () => { await Promise.resolve(); });
+  const listed = sessions.list.mock.calls.length;
+  const value = await sessions.list.mock.results[0].value;
+  sessions.list.mockImplementation(() => new Promise(resolve => { answer = () => resolve(value); }));
+  await act(async () => { jest.advanceTimersByTime(3_000); });
+  expect(sessions.list.mock.calls.length).toBe(listed + 1);
+  // Two more ticks pass with that request still unanswered.
+  await act(async () => { jest.advanceTimersByTime(6_000); });
+  expect(sessions.list.mock.calls.length).toBe(listed + 1);
+  await act(async () => { answer(); });
+  await act(async () => { jest.advanceTimersByTime(3_000); });
+  expect(sessions.list.mock.calls.length).toBe(listed + 2);
+  ui.unmount();
+  jest.useRealTimers();
+});
+
 it('offers delete for an idle thread only, behind a confirmation', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
@@ -116,3 +185,23 @@ it('marks every session the server says is awaiting input, not only the open one
   expect(ui.getByText('workspace · loaded')).toBeTruthy();
   expect(sessionSign({ is_busy: true, is_loaded: true, awaiting_input: true } as never, false, false)).toBe('waiting');
 });
+
+it('stops refreshing the list while the app is not in front', async () => {
+  jest.useFakeTimers();
+  const state = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { jest.advanceTimersByTime(3_000); });
+  const listed = sessions.list.mock.calls.length;
+  expect(listed).toBeGreaterThan(1);
+  Object.defineProperty(AppState, 'currentState', { configurable: true, writable: true, value: 'background' });
+  await act(async () => { jest.advanceTimersByTime(9_000); });
+  expect(sessions.list.mock.calls.length).toBe(listed);
+  Object.defineProperty(AppState, 'currentState', { configurable: true, writable: true, value: 'active' });
+  await act(async () => { jest.advanceTimersByTime(3_000); });
+  expect(sessions.list.mock.calls.length).toBe(listed + 1);
+  if (state) Object.defineProperty(AppState, 'currentState', state);
+  ui.unmount();
+  jest.useRealTimers();
+});
+

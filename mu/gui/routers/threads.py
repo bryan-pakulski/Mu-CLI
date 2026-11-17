@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 import utils.config as _config
 from mu.gui.async_utils import run_sync_responsive
+from mu.gui.routers._session_summary import read_session_card
 from mu.session.manager import SessionManager
 from mu.threads.coordinator import ThreadCoordinator, ThreadCoordinatorError
 from mu.threads.model import ensure_thread_meta, is_subagent_session
@@ -33,8 +34,18 @@ def _session_data(name: str) -> dict[str, Any]:
 
 
 def _coordinator_for(name: str) -> tuple[ThreadCoordinator, Any]:
-    data = _session_data(name)
-    meta = ensure_thread_meta(name, data.get("thread_meta"))
+    try:
+        clean = SessionManager._validate_session_name(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    path = os.path.join(str(_config.HISTORY_DIR), "sessions", clean, "session.json")
+    if os.path.isfile(path):
+        # Rosters are polled: read the cached card fields, never the whole
+        # document (a full decode of every session per poll stalled the GUI).
+        meta = ensure_thread_meta(name, read_session_card(path).get("thread_meta"))
+    else:
+        # Legacy flat layout (<name>.json) and missing sessions.
+        meta = ensure_thread_meta(name, _session_data(name).get("thread_meta"))
     coordinator = ThreadCoordinator(meta.group_id)
     sessions_pattern = os.path.join(
         _config.HISTORY_DIR, "sessions", "*", "session.json"
@@ -42,10 +53,7 @@ def _coordinator_for(name: str) -> tuple[ThreadCoordinator, Any]:
     for path in glob.glob(sessions_pattern):
         peer_name = os.path.basename(os.path.dirname(path))
         try:
-            peer_data = SessionManager().read_session_data(peer_name)
-            if not isinstance(peer_data, dict):
-                continue
-            peer_meta = ensure_thread_meta(peer_name, peer_data.get("thread_meta"))
+            peer_meta = ensure_thread_meta(peer_name, read_session_card(path).get("thread_meta"))
             if peer_meta.group_id == meta.group_id:
                 coordinator.register_thread(peer_meta, peer_name)
         except Exception:

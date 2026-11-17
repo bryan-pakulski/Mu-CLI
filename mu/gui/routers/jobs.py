@@ -75,14 +75,18 @@ def _is_job_worker_session(name: str) -> bool:
 def _saved_session(name: str, *, full: bool = True) -> Optional[Dict[str, Any]]:
     """Workspace/model/policy of a saved session without loading it into the GUI."""
     from utils import config as _config
-    from ._session_summary import read_session_summary
+    from ._session_summary import cached_by_stat, read_session_summary
 
     if not _JOB_SESSION_RE.match(name or "") or _is_job_worker_session(name):
         return None
     path = os.path.join(_config.HISTORY_DIR, "sessions", name, "session.json")
     if not os.path.isfile(path):
         return None
-    data = read_session_summary(path, max_bytes=1024 * 1024, keys=("provider_config", "folder_context"))
+    # Cached until the file changes: the session picker lists every saved session.
+    data = cached_by_stat(
+        "job-session", path,
+        lambda: read_session_summary(path, max_bytes=1024 * 1024, keys=("provider_config", "folder_context")),
+    )
     if full and not (data.get("provider_config") and data.get("folder_context")):
         try:
             with open(path, "r", encoding="utf-8") as handle:
@@ -93,6 +97,9 @@ def _saved_session(name: str, *, full: bool = True) -> Optional[Dict[str, Any]]:
     folders = [str(f) for f in (dict(data.get("folder_context") or {}).get("folders") or []) if f]
     return {"name": name, "folders": folders, "provider": str(provider_config.get("provider") or ""),
             "model": str(provider_config.get("model") or ""), "variables": dict(data.get("variables") or {}),
+            # None when the head of the document did not carry it (legacy layout).
+            "environment": (str(dict(data.get("container_config") or {}).get("container_name") or "")
+                            if "container_config" in data else None),
             "updated_at": os.path.getmtime(path)}
 
 
@@ -513,7 +520,8 @@ async def list_job_sessions(request: Request):
                     "workspaces": saved["folders"], "provider": saved["provider"], "model": saved["model"],
                     "agent_mode": str(variables.get("agent_mode") or "default"), "yolo": bool(variables.get("yolo", False)),
                     "session_type": str(variables.get("session_type") or "workspace"),
-                    "environment": session_environment(name),
+                    "environment": (saved["environment"] if saved["environment"] is not None
+                                    else session_environment(name)),
                     "loaded": name in loaded, "current": name == current, "updated_at": saved["updated_at"]})
     out.sort(key=lambda s: (not s["current"], -s["updated_at"]))
     return {"sessions": out, "current": current}

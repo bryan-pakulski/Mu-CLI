@@ -123,6 +123,7 @@ Must prove:
 | `test_session_files.py` | 3 | 2.3 s | Artifact and upload delete during a turn; one shared lock per registry file |
 | `test_session_unreadable_doc.py` | 4 | 0.0 s | SessionManager must never clobber a session.json it cannot read |
 | `test_surface_sync.py` | 13 | 0.7 s | Tests for the CLI-side surface sync watcher (cross-surface phase 2, G1) |
+| `test_thread_reregister.py` | 2 | 0.1 s | Registering an unchanged thread again changes nothing; a renamed one updates its row |
 | `test_threads.py` | 17 | 0.1 s |  |
 
 ### Tools & safety gates — `tests/tools/`
@@ -294,6 +295,7 @@ Must prove:
 | `test_gui_webui_coalescing.py` | 9 | 0.0 s | GUI WebUI delta coalescing |
 | `test_mode_state_api.py` | 6 | 1.2 s | Mode routers on the shared shell: session-scoped records, user actions through the engines (mission, blockers, work items) |
 | `test_research_state_api.py` | 1 | 0.1 s | GET /api/research/state serves the named session's questions, claims, sources and matrix |
+| `test_session_cards.py` | 6 | 0.6 s | Session lists and thread rosters read a saved session from the head of its document and follow every save |
 | `test_session_list_awaiting.py` | 2 | 0.5 s | The session list marks every session with a pending prompt |
 | `test_web_persistent_shell.py` | 8 | 1.4 s | The persistent shell (mu/gui/shell.py; Mu revision 2): browsers get one shell document |
 | `test_web_prompts_wait.py` | 3 | 0.7 s | Agent questions never time out (user decision, 2026-10-20): when the model hands the turn to |

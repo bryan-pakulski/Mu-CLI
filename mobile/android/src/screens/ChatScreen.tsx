@@ -37,6 +37,7 @@ import { InlinePrompt, ResolvedLine } from '../components/chat/InlinePrompt';
 import { useAutoApprove } from '../components/chat/useAutoApprove';
 import { TurnReceiptRow } from '../components/modes/TurnReceipt';
 import { placeReceipts } from '../components/modes/modeModel';
+import type { TurnReceipt } from '../api/modeState';
 import { useContextFill } from '../components/chat/useContextFill';
 import { Composer } from '../ui/Composer';
 import { ToolList } from '../ui/ToolList';
@@ -89,8 +90,8 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   const activeModel = useConnectionStore(s => s.activeModel);
   const isConnected = useConnectionStore(s => s.isConnected);
   const {
-    messages, setMessages, receipts, streaming, waitingForFirstToken, historyLoading, historyProgress, activityLabel, sseConnected, error,
-    artifactRevision, hasMore, loadingOlder, sendMessage, stop, retry, loadOlderHistory,
+    messages, setMessages, receipts, streaming, waitingForFirstToken, historyLoading, historyCached, historyProgress, activityLabel, sseConnected, error,
+    artifactRevision, hasMore, loadingOlder, sendMessage, stop, retry, loadOlderHistory, queued, cancelQueued,
   } = useChatSession(activeSessionName);
   // Default-mode turn receipts, each under the last assistant message of its turn.
   const receiptsById = useMemo(() => placeReceipts(messages, receipts || []), [messages, receipts]);
@@ -120,6 +121,10 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settledRef = useRef(false);
   settledRef.current = settled;
+  // A transcript restored from memory only needs its rows laid out, not a download.
+  const settleDelay = historyCached ? 60 : 250;
+  const settleDelayRef = useRef(settleDelay);
+  settleDelayRef.current = settleDelay;
   const settleSoon = useCallback((delay: number) => {
     if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
     settleTimerRef.current = setTimeout(() => {
@@ -247,7 +252,7 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   const scrollToBottom = useCallback(() => {
     if (!settledRef.current) {
       flatListRef.current?.scrollToEnd({ animated: false });
-      if (settleTimerRef.current) settleSoon(250);
+      if (settleTimerRef.current) settleSoon(settleDelayRef.current);
       return;
     }
     if (!streamingRef.current || !followOutputRef.current || visualizationActiveRef.current) return;
@@ -278,17 +283,17 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   // The fallback keeps a list that never reports its size from hiding the conversation.
   useEffect(() => {
     if (settled || historyLoading) return undefined;
-    settleSoon(messages.length ? 250 : 0);
+    settleSoon(messages.length ? settleDelay : 0);
     const fallback = setTimeout(() => setSettled(true), 2500);
     return () => clearTimeout(fallback);
-  }, [historyLoading, messages.length, settleSoon, settled]);
+  }, [historyLoading, messages.length, settleDelay, settleSoon, settled]);
 
   useEffect(() => () => { if (settleTimerRef.current) clearTimeout(settleTimerRef.current); }, []);
 
   const send = useCallback(async () => {
     const text = input.trim();
     if (!text && selectedAttachments.length === 0) return;
-    if (streaming && !text.startsWith('/')) return;
+    // While the model works, text is sent as an interim message: it joins the turn at its next step.
     followOutputRef.current = true;
     const sent = await sendMessage(text, selectedAttachments);
     if (!sent) return;
@@ -318,12 +323,6 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
 
   const transcribe = useCallback(async (uri: string) => (await audioApi.stt(uri, activeSessionName || undefined)).text, [activeSessionName]);
 
-  const renderAssistantBody = useCallback((message: ChatMessage, compact = false) => (
-    message.streaming
-      ? <Text variant={compact ? 'caption' : 'bodyLg'} tone={compact ? 'ink2' : 'ink'}>{message.text}</Text>
-      : <Markdown variant={compact ? 'compact' : 'chat'}>{message.text}</Markdown>
-  ), []);
-
   // While a turn runs, its newest text is a progress note, not the answer.
   const liveStatusId = useMemo(() => {
     if (!streaming) return null;
@@ -335,82 +334,14 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
     return null;
   }, [messages, streaming]);
 
-  const renderMessage = useCallback(({ item }: { item: ChatMessage }) => {
-    const crumbs = resolvedAfter[item.id];
-    const after = crumbs ? <View style={styles.crumbs}>{crumbs.map(r => <ResolvedLine key={r.id} record={r} />)}</View> : null;
+  const toggleCollapse = useCallback((id: string) => {
+    setMessages(current => current.map(m => (m.id === id ? { ...m, collapseOpen: !m.collapseOpen } : m)));
+  }, [setMessages]);
 
-    if (item.role === 'visualization' && item.artifact && activeSessionName) {
-      return <View style={styles.block}><VisualizationCard artifact={item.artifact} sessionName={activeSessionName} onInteractionChange={onVisualizationInteractionChange} />{after}</View>;
-    }
-    if (item.role === 'subagent_panel' && item.subagents?.length) {
-      return <View style={styles.block}><SubagentActivityPanel agents={item.subagents} />{after}</View>;
-    }
-    if (item.role === 'command' && item.command) {
-      const run = item.command;
-      const tone = run.running ? colors.ink3 : run.ok ? colors.ok.ink : colors.danger.ink;
-      return (
-        <View style={[styles.command, { backgroundColor: colors.sunken, borderColor: colors.hairline }]} testID={`command-${item.id}`} accessibilityLabel={`Command ${run.input}`}>
-          <View style={styles.commandHead}>
-            <Text variant="monoSm" style={{ flex: 1, color: colors.ink }} numberOfLines={2} selectable>{run.input}</Text>
-            <Text variant="caption" style={{ color: tone }}>{run.running ? '● running' : run.ok ? '✓ ok' : '✗ error'}</Text>
-          </View>
-          {run.message && !(run.output && run.message === run.output) ? <Text variant="body" tone="ink2" selectable>{run.message}</Text> : null}
-          {run.output ? <Pre>{run.output}</Pre> : null}
-          {after}
-        </View>
-      );
-    }
-    if (item.role === 'tool' && item.tool) {
-      return <View style={styles.tool}><ToolCard call={item.tool} testID={`tool-card-${item.id}`} />{after}</View>;
-    }
-    if (item.role === 'collapse') {
-      const label = activitySummary(item);
-      return (
-        <View style={styles.worked}>
-          <Pressable onPress={() => setMessages(current => current.map(m => (m.id === item.id ? { ...m, collapseOpen: !m.collapseOpen } : m)))}
-            scale={false} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: !!item.collapseOpen }} testID={`worked-${item.id}`}
-            style={({ pressed }) => [styles.workedHead, { backgroundColor: pressed ? colors.hairline : colors.sunken }]}>
-            <Text variant="label" tone="ink2" numeric style={{ flexShrink: 1 }}>{label}</Text>
-            <Icon name={item.collapseOpen ? 'chevron-down' : 'chevron-right'} color={colors.ink3} />
-          </Pressable>
-          {item.collapseOpen ? (
-            <View style={[styles.workedBody, { borderLeftColor: colors.hairline }]}>
-              {interimRows(item.childTurns || []).map(row => (
-                <View key={row.key} style={styles.workedRow}>
-                  {row.tools ? <ToolList items={row.tools} running={!!item.collapseLive} testID={`tool-list-${row.key}`} /> : renderAssistantBody(row.message!, true)}
-                </View>
-              ))}
-              {after}
-            </View>
-          ) : null}
-        </View>
-      );
-    }
-
-    const isUser = item.role === 'user';
-    return (
-      <MessageHandoff phase={item.role === 'assistant' ? item.handoff : undefined}>
-        <View style={[styles.msgRow, isUser ? styles.userRow : null]}>
-          <View style={[isUser ? styles.userMessage : styles.assistantMessage, isUser ? { backgroundColor: colors.accent.wash } : null]}>
-            {isUser ? <Text variant="bodyLg">{item.text}</Text> : item.id === liveStatusId ? <StatusSheen text={item.text} testID={`live-status-${item.id}`} /> : renderAssistantBody(item)}
-            {isUser && item.attachments?.length ? (
-              <View style={styles.attachments}>
-                {item.attachments.map(a => <Chip key={a.attachment_id} variant="meta" label={a.name} />)}
-              </View>
-            ) : null}
-            {!isUser && receiptsById[item.id] ? <TurnReceiptRow receipt={receiptsById[item.id]} testID={`turn-receipt-${item.id}`} /> : null}
-            {!isUser && item.text.length > 0 ? (
-              <View style={styles.meta}>
-                <View />
-                <IconButton icon="copy" label="Copy message" onPress={() => { void Clipboard.setStringAsync(item.text); }} />
-              </View>
-            ) : null}
-          </View>
-        </View>
-        {after}
-      </MessageHandoff>
-    );
-  }, [activeSessionName, colors, liveStatusId, onVisualizationInteractionChange, receiptsById, renderAssistantBody, resolvedAfter, setMessages]);
+  const renderMessage = useCallback(({ item }: { item: ChatMessage }) => (
+    <MessageRow item={item} crumbs={resolvedAfter[item.id]} receipt={receiptsById[item.id]} live={item.id === liveStatusId}
+      sessionName={activeSessionName} onToggle={toggleCollapse} onVisualizationInteractionChange={onVisualizationInteractionChange} />
+  ), [activeSessionName, liveStatusId, onVisualizationInteractionChange, receiptsById, resolvedAfter, toggleCollapse]);
 
   const onScroll = useCallback((event: any) => {
     const native = event?.nativeEvent;
@@ -491,7 +422,7 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
             </View>
           }
         />
-        {!settled ? (
+        {!settled && !historyCached ? (
           <View style={styles.settleOverlay} pointerEvents="none">
             <LoadingRing testID="chat-loading" label="Loading conversation" progress={historyLoading ? historyProgress : 1} />
           </View>
@@ -508,6 +439,18 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
       {mode.name === 'loop' ? <LoopMissionStrip refreshKey={`${focused}:${streaming}`} onOpen={() => navigateTo('Loop')} /> : null}
       {artifactsVisible ? <ArtifactStrip sessionName={activeSessionName} refreshKey={artifactRevision} /> : null}
 
+      {queued.length ? (
+        <View style={styles.queued} testID="chat-queued" accessibilityLabel="Messages waiting for the model">
+          {queued.map(q => (
+            <View key={q.id} style={[styles.queuedRow, { borderColor: colors.hairlineStrong }]} testID={`queued-${q.id}`}>
+              <Text variant="caption" tone="ink3">Queued</Text>
+              <Text variant="body" numberOfLines={2} style={styles.queuedText}>{q.text}</Text>
+              <Button label="Cancel" variant="ghost" onPress={() => { void cancelQueued(q.id); }} testID={`queued-cancel-${q.id}`}
+                accessibilityLabel={`Cancel queued message: ${q.text}`} />
+            </View>
+          ))}
+        </View>
+      ) : null}
       <Composer
         value={input}
         onChangeText={onInputChange}
@@ -536,6 +479,110 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
     </KeyboardAvoidingView>
   );
 }
+
+function renderAssistantBody(message: ChatMessage, compact = false) {
+  return message.streaming
+    ? <Text variant={compact ? 'caption' : 'bodyLg'} tone={compact ? 'ink2' : 'ink'}>{message.text}</Text>
+    : <Markdown variant={compact ? 'compact' : 'chat'}>{message.text}</Markdown>;
+}
+
+type MessageRowProps = {
+  item: ChatMessage;
+  /** Resolved prompts shown under this row. */
+  crumbs?: ResolvedEntry[];
+  receipt?: TurnReceipt;
+  /** The running turn's newest text: a progress note, not the answer. */
+  live: boolean;
+  sessionName: string | null;
+  onToggle: (id: string) => void;
+  onVisualizationInteractionChange: (active: boolean) => void;
+};
+
+function sameMessageRow(a: MessageRowProps, b: MessageRowProps): boolean {
+  const crumbs = a.crumbs === b.crumbs
+    || (a.crumbs?.length || 0) === (b.crumbs?.length || 0) && (a.crumbs || []).every((entry, index) => entry === b.crumbs?.[index]);
+  return crumbs && a.item === b.item && a.receipt === b.receipt && a.live === b.live && a.sessionName === b.sessionName
+    && a.onToggle === b.onToggle && a.onVisualizationInteractionChange === b.onVisualizationInteractionChange;
+}
+
+// One transcript row. Streaming replaces one message several times a second; every other row
+// keeps its message object, so it is not rendered again.
+const MessageRow = React.memo(function MessageRow({ item, crumbs, receipt, live, sessionName, onToggle, onVisualizationInteractionChange }: MessageRowProps) {
+  const { colors } = useTheme();
+  const after = crumbs?.length ? <View style={styles.crumbs}>{crumbs.map(r => <ResolvedLine key={r.id} record={r} />)}</View> : null;
+
+  if (item.role === 'visualization' && item.artifact && sessionName) {
+    return <View style={styles.block}><VisualizationCard artifact={item.artifact} sessionName={sessionName} onInteractionChange={onVisualizationInteractionChange} />{after}</View>;
+  }
+  if (item.role === 'subagent_panel' && item.subagents?.length) {
+    return <View style={styles.block}><SubagentActivityPanel agents={item.subagents} />{after}</View>;
+  }
+  if (item.role === 'command' && item.command) {
+    const run = item.command;
+    const tone = run.running ? colors.ink3 : run.ok ? colors.ok.ink : colors.danger.ink;
+    return (
+      <View style={[styles.command, { backgroundColor: colors.sunken, borderColor: colors.hairline }]} testID={`command-${item.id}`} accessibilityLabel={`Command ${run.input}`}>
+        <View style={styles.commandHead}>
+          <Text variant="monoSm" style={{ flex: 1, color: colors.ink }} numberOfLines={2} selectable>{run.input}</Text>
+          <Text variant="caption" style={{ color: tone }}>{run.running ? '● running' : run.ok ? '✓ ok' : '✗ error'}</Text>
+        </View>
+        {run.message && !(run.output && run.message === run.output) ? <Text variant="body" tone="ink2" selectable>{run.message}</Text> : null}
+        {run.output ? <Pre>{run.output}</Pre> : null}
+        {after}
+      </View>
+    );
+  }
+  if (item.role === 'tool' && item.tool) {
+    return <View style={styles.tool}><ToolCard call={item.tool} testID={`tool-card-${item.id}`} />{after}</View>;
+  }
+  if (item.role === 'collapse') {
+    const label = activitySummary(item);
+    return (
+      <View style={styles.worked}>
+        <Pressable onPress={() => onToggle(item.id)}
+          scale={false} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: !!item.collapseOpen }} testID={`worked-${item.id}`}
+          style={({ pressed }) => [styles.workedHead, { backgroundColor: pressed ? colors.hairline : colors.sunken }]}>
+          <Text variant="label" tone="ink2" numeric style={{ flexShrink: 1 }}>{label}</Text>
+          <Icon name={item.collapseOpen ? 'chevron-down' : 'chevron-right'} color={colors.ink3} />
+        </Pressable>
+        {item.collapseOpen ? (
+          <View style={[styles.workedBody, { borderLeftColor: colors.hairline }]}>
+            {interimRows(item.childTurns || []).map(row => (
+              <View key={row.key} style={styles.workedRow}>
+                {row.tools ? <ToolList items={row.tools} running={!!item.collapseLive} testID={`tool-list-${row.key}`} /> : renderAssistantBody(row.message!, true)}
+              </View>
+            ))}
+            {after}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  const isUser = item.role === 'user';
+  return (
+    <MessageHandoff phase={item.role === 'assistant' ? item.handoff : undefined}>
+      <View style={[styles.msgRow, isUser ? styles.userRow : null]}>
+        <View style={[isUser ? styles.userMessage : styles.assistantMessage, isUser ? { backgroundColor: colors.accent.wash } : null]}>
+          {isUser ? <Text variant="bodyLg">{item.text}</Text> : live ? <StatusSheen text={item.text} testID={`live-status-${item.id}`} /> : renderAssistantBody(item)}
+          {isUser && item.attachments?.length ? (
+            <View style={styles.attachments}>
+              {item.attachments.map(a => <Chip key={a.attachment_id} variant="meta" label={a.name} />)}
+            </View>
+          ) : null}
+          {!isUser && receipt ? <TurnReceiptRow receipt={receipt} testID={`turn-receipt-${item.id}`} /> : null}
+          {!isUser && item.text.length > 0 ? (
+            <View style={styles.meta}>
+              <View />
+              <IconButton icon="copy" label="Copy message" onPress={() => { void Clipboard.setStringAsync(item.text); }} />
+            </View>
+          ) : null}
+        </View>
+      </View>
+      {after}
+    </MessageHandoff>
+  );
+}, sameMessageRow);
 
 function MessageHandoff({ phase, children }: { phase?: ChatMessage['handoff']; children: React.ReactNode }) {
   const { reducedMotion } = useMotionPreference();
@@ -571,6 +618,9 @@ export function activitySummary(item: ChatMessage): string {
 }
 
 const styles = StyleSheet.create({
+  queued: { gap: spacing.xs, paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
+  queuedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderWidth: 1, borderStyle: 'dashed', borderRadius: radii.sm, paddingLeft: spacing.sm },
+  queuedText: { flex: 1, minWidth: 0 },
   flex: { flex: 1 },
   timeline: { flex: 1, position: 'relative' },
   list: { paddingLeft: spacing.base, paddingRight: spacing['2xl'], paddingTop: spacing.lg, paddingBottom: spacing.md },

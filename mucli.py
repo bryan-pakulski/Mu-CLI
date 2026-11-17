@@ -957,6 +957,39 @@ def _trace_analyze_cli(path: str) -> int:
     return 0
 
 
+def run_tui_turn(session, ui, text, turn_lock):
+    """Run one terminal turn; text typed meanwhile becomes interim messages.
+
+    The loop delivers them at its next step (mu.session.interim). Any still
+    waiting when the turn ends (container turns run in the worker, or a line
+    typed after the last step) start the next turn. A stopped turn hands them
+    back instead of running them.
+    """
+    from mu.session.interim import inbox_for
+
+    inbox = inbox_for(session)
+    while True:
+        ui.begin_turn_input(inbox.queue)
+        try:
+            with turn_lock:
+                if session.variables.get("session_type") == "container":
+                    from mu.container.tui import send_tui_container_message
+
+                    result = send_tui_container_message(session, text)
+                else:
+                    result = session.send_message(text)
+        finally:
+            ui.end_turn_input()
+        left = inbox.drain()
+        if not left:
+            return result
+        if (result or {}).get("status") == "interrupted":
+            ui.show_info("Not sent (the turn stopped): " + " / ".join(i["text"] for i in left))
+            return result
+        ui.interim_delivered(left)
+        text = "\n\n".join(i["text"] for i in left)
+
+
 def main():
     # `mucli orch ...`: orchestration commands (documentation/plans/orchestration.md §8).
     if len(sys.argv) > 1 and sys.argv[1] == "orch":
@@ -1335,18 +1368,9 @@ def main():
                         break
                     continue
 
-                if session.variables.get("session_type") == "container":
-                    from mu.container.tui import send_tui_container_message
-
-                    name = session.session_manager.current_session_name
-                    turn_lock = _thread_turn_locks.setdefault(name, threading.RLock())
-                    with turn_lock:
-                        send_result = send_tui_container_message(session, user_input)
-                else:
-                    name = session.session_manager.current_session_name
-                    turn_lock = _thread_turn_locks.setdefault(name, threading.RLock())
-                    with turn_lock:
-                        send_result = session.send_message(user_input)
+                name = session.session_manager.current_session_name
+                turn_lock = _thread_turn_locks.setdefault(name, threading.RLock())
+                send_result = run_tui_turn(session, ui, user_input, turn_lock)
                 if send_result.get("status") == "interrupted":
                     console.print(
                         "[wash.muted]Execution paused. Type /continue to resume, or enter a new prompt to re-guide the agent.[/wash.muted]"

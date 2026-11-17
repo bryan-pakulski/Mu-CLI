@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { chatApi } from '../api/chat';
+import { AppState } from 'react-native';
+import { chatApi, type InterimItem } from '../api/chat';
 import {
   sessionsApi,
   type SessionHistoryResponse,
@@ -25,6 +26,10 @@ const MOBILE_HISTORY_CHECKPOINT_BATCH = 5;
 const MOBILE_HISTORY_CHECKPOINT_SCAN_PAGES = 6;
 // Default-mode turn receipts kept for the open session (the server keeps 60).
 const MAX_TURN_RECEIPTS = 60;
+// Sessions whose last transcript stays in memory, so returning to one shows it at once.
+const TRANSCRIPT_CACHE_SESSIONS = 6;
+// A stream's `hello` this soon after a finished history load has nothing new to reconcile.
+const HISTORY_FRESH_MS = 3000;
 
 export interface ChatMessage {
   id: string;
@@ -648,6 +653,8 @@ function prepareForAssistantTurn(
   messages: ChatMessage[],
   turnId: string,
 ): ChatMessage[] {
+  // The same array when nothing needs retiring: most deltas change one message only.
+  if (!messages.some(message => message.role === 'assistant' && message.streaming && message.turnId !== turnId)) return messages;
   const retired = messages.map(message =>
     message.role === 'assistant'
     && message.streaming
@@ -658,11 +665,82 @@ function prepareForAssistantTurn(
   return retired;
 }
 
+type CachedTranscript = { messages: ChatMessage[]; hasMore: boolean; oldestIndex: number | null };
+
+// The last transcript of recently open sessions (newest last). Memory only: the server stays
+// the source of truth and every restore is reconciled against it in the background.
+const transcriptCache = new Map<string, CachedTranscript>();
+let transcriptCacheServer: string | null = null;
+
+/** The cache belongs to one server: a session name on another server is another conversation. */
+function transcriptsFor(): Map<string, CachedTranscript> {
+  const server = useConnectionStore.getState().baseUrl || null;
+  if (server !== transcriptCacheServer) {
+    transcriptCache.clear();
+    transcriptCacheServer = server;
+  }
+  return transcriptCache;
+}
+
+function rememberTranscript(sessionName: string, messages: ChatMessage[], hasMore: boolean, oldestIndex: number | null) {
+  transcriptsFor().delete(sessionName);
+  if (messages.length === 0) return;
+  // A live turn is not a durable fact: it is shown again from the stream or from history.
+  const settle = (message: ChatMessage): ChatMessage => {
+    const children = message.childTurns?.some(child => child.streaming || child.handoff)
+      ? message.childTurns.map(settle)
+      : message.childTurns;
+    return message.streaming || message.handoff || message.collapseLive || children !== message.childTurns
+      ? { ...message, streaming: false, handoff: undefined, collapseLive: false, childTurns: children }
+      : message;
+  };
+  transcriptCache.set(sessionName, { messages: messages.map(settle), hasMore, oldestIndex });
+  while (transcriptCache.size > TRANSCRIPT_CACHE_SESSIONS) {
+    const oldest = transcriptCache.keys().next().value;
+    if (oldest === undefined) break;
+    transcriptCache.delete(oldest);
+  }
+}
+
+/** Forget cached transcripts: one session's (deleted, unloaded), or all (another server). */
+export function forgetTranscripts(sessionName?: string): void {
+  if (sessionName === undefined) transcriptCache.clear();
+  else transcriptCache.delete(sessionName);
+}
+
+const subagentShown = (key: string, value: unknown) => (key === 'observed_at' ? undefined : value);
+
+/** What a history message shows, apart from its id: equal means the row needs no update. */
+function sameHistoryRow(prev: ChatMessage | undefined, next: ChatMessage): boolean {
+  return !!prev
+    && prev.origin === 'history'
+    && prev.role === next.role
+    && prev.text === next.text
+    && prev.historyIndex === next.historyIndex
+    && prev.tool?.name === next.tool?.name
+    && prev.tool?.result === next.tool?.result
+    && prev.artifact?.artifact_id === next.artifact?.artifact_id
+    && prev.subagentBatchId === next.subagentBatchId
+    && (prev.attachments?.length || 0) === (next.attachments?.length || 0)
+    && JSON.stringify(prev.stats ?? null) === JSON.stringify(next.stats ?? null)
+    // `observed_at` is when the phone read the agent, not something it shows.
+    && JSON.stringify(prev.subagents ?? null, subagentShown) === JSON.stringify(next.subagents ?? null, subagentShown);
+}
+
 export function useChatSession(activeSessionName: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Interim messages: sent while the model works, waiting to join the turn at its next step.
+  const [queued, setQueuedState] = useState<InterimItem[]>([]);
+  const queuedRef = useRef<InterimItem[]>([]);
+  const setQueued = useCallback((next: InterimItem[] | ((current: InterimItem[]) => InterimItem[])) => {
+    queuedRef.current = typeof next === 'function' ? next(queuedRef.current) : next;
+    setQueuedState(queuedRef.current);
+  }, []);
   const [streaming, setStreaming] = useState(false);
   const [waitingForFirstToken, setWaitingForFirstToken] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+  // The transcript on screen came from memory and is being reconciled; nothing to wait for.
+  const [historyCached, setHistoryCached] = useState(false);
   // 0..1 through the first load of a session: request, then converting turns.
   const [historyProgress, setHistoryProgress] = useState(0);
   const [activityLabel, setActivityLabel] = useState('Thinking');
@@ -703,6 +781,9 @@ export function useChatSession(activeSessionName: string | null) {
   // backward pagination. Reset on session change / full reload.
   const oldestLoadedIndexRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
+  const hasMoreRef = useRef(false);
+  // When the open session's history last finished loading.
+  const historyLoadedRef = useRef<{ sessionName: string; at: number } | null>(null);
   // Round-44 F5: coalesced streaming deltas — pending text + flush cadence.
   const pendingDeltaRef = useRef<{ turnId: string; text: string; first: boolean } | null>(null);
   const deltaFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -713,6 +794,10 @@ export function useChatSession(activeSessionName: string | null) {
   useEffect(() => {
     sseConnectedRef.current = sseConnected;
   }, [sseConnected]);
+
+  useEffect(() => {
+    hasMoreRef.current = hasMore;
+  }, [hasMore]);
 
   const nextId = useCallback((prefix: string) => {
     messageIdRef.current += 1;
@@ -922,17 +1007,12 @@ export function useChatSession(activeSessionName: string | null) {
           // "jumping up and down" effect.
           const currentFlat = flattenCollapsedMessages(current);
           // Fast path: identical history refresh → keep current array identity
-          // so FlatList sees no change and does not re-render any cell.
-          const unchanged = current.length === historyMessages.length
-            && historyMessages.every((next, index) => {
-              const prev = currentFlat[index];
-              return !!prev
-                && prev.role === next.role
-                && prev.text === next.text;
-            });
-          if (unchanged) {
-            return unchanged ? current : historyMessages;
-          }
+          // so FlatList sees no change and does not re-render any cell. The
+          // comparison is on the flat rows: `current` holds collapse rows, so
+          // its own length never matches a tool-using history.
+          const unchanged = currentFlat.length === historyMessages.length
+            && historyMessages.every((next, index) => sameHistoryRow(currentFlat[index], next));
+          if (unchanged) return current;
           const merged = historyMessages.map((next, index) => {
             const prev = currentFlat[index];
             if (!prev) return next;
@@ -949,6 +1029,7 @@ export function useChatSession(activeSessionName: string | null) {
           return groupIntermediateTurns(merged, current);
         });
         historyHydratedRef.current = activeSessionName;
+        historyLoadedRef.current = { sessionName: activeSessionName, at: Date.now() };
         if (initialLoad) setHistoryProgress(0.9);
         setError(null);
       } catch (historyError) {
@@ -1107,7 +1188,32 @@ export function useChatSession(activeSessionName: string | null) {
       // MUCLI_MOBILE_RECONNECT_YOLO_V1: reconnect history recovery. If
       // the phone missed turn_complete/history_refresh while suspended, a new
       // hello with this session no longer busy must reconcile from history.
-      if (!busy) void loadHistory(false);
+      // A load that finished moments ago (opening the session) is already current.
+      const loaded = historyLoadedRef.current;
+      const fresh = !!loaded && loaded.sessionName === activeSessionName && Date.now() - loaded.at < HISTORY_FRESH_MS;
+      if (!busy && !fresh) void loadHistory(false);
+      return;
+    }
+
+    if (kind === 'interim_queued') {
+      const item = event.item as InterimItem | undefined;
+      if (item?.id) setQueued(current => (current.some(q => q.id === item.id) ? current : [...current, { id: item.id, text: String(item.text || '') }]));
+      return;
+    }
+    if (kind === 'interim_delivered') {
+      const items = Array.isArray(event.items) ? event.items as InterimItem[] : [];
+      // Delivered messages become ordinary user messages, shown as the user typed them.
+      for (const item of items) {
+        const shown = queuedRef.current.find(q => q.id === item.id);
+        appendUserMessage(shown ? shown.text : String(item.text || ''), 'stream');
+      }
+      const ids = new Set(items.map(item => item.id));
+      setQueued(current => current.filter(q => !ids.has(q.id)));
+      return;
+    }
+    if (kind === 'interim_cancelled') {
+      const id = String(event.id || '');
+      setQueued(current => current.filter(q => q.id !== id));
       return;
     }
 
@@ -1452,15 +1558,23 @@ export function useChatSession(activeSessionName: string | null) {
     const sessionChanged = lastSessionRef.current !== activeSessionName;
     lastSessionRef.current = activeSessionName;
     if (sessionChanged) {
-      setMessages([]);
+      // A session opened before shows its last transcript at once; the load below reconciles it.
+      const cached = activeSessionName ? transcriptsFor().get(activeSessionName) : undefined;
+      // The refs follow at once, so nothing read before the next render belongs to the old session.
+      messagesRef.current = cached ? cached.messages : [];
+      hasMoreRef.current = cached ? cached.hasMore : false;
+      setMessages(messagesRef.current);
+      setHistoryCached(!!cached);
+      if (cached) setHistoryLoading(false);
       setError(null);
       setActivityLabel('Thinking');
       busyRef.current = false;
-      historyHydratedRef.current = null;
+      historyHydratedRef.current = cached ? activeSessionName : null;
+      historyLoadedRef.current = null;
       externalWriteAtRef.current = 0;
-      oldestLoadedIndexRef.current = null;
+      oldestLoadedIndexRef.current = cached ? cached.oldestIndex : null;
       loadingOlderRef.current = false;
-      setHasMore(false);
+      setHasMore(cached ? cached.hasMore : false);
       setLoadingOlder(false);
       setArtifactRevision(value => value + 1);
       seenAssistantTurnsRef.current.clear();
@@ -1515,11 +1629,17 @@ export function useChatSession(activeSessionName: string | null) {
       // busy so idle sessions still reconcile; this keeps mobile from
       // hammering the host while an agent runs.
       if (sseConnectedRef.current && busyRef.current) return;
+      // Nothing to reconcile while the app is not in front; the stream's reconnect does it on return.
+      if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
       void syncSessionState();
     }, SESSION_POLL_MS);
 
     return () => {
       clearInterval(poll);
+      // Keep what was on screen for the next visit, once it is the session's real history.
+      if (activeSessionName && historyHydratedRef.current === activeSessionName) {
+        rememberTranscript(activeSessionName, messagesRef.current, hasMoreRef.current, oldestLoadedIndexRef.current);
+      }
       if (completionProbeRef.current) {
         clearTimeout(completionProbeRef.current);
         completionProbeRef.current = null;
@@ -1560,7 +1680,25 @@ export function useChatSession(activeSessionName: string | null) {
       }
       return true;
     }
-    if (busyRef.current) return false;
+    if (busyRef.current) {
+      if (attachments.length > 0) {
+        setError("Attachments can't join a running turn. Send them when the turn ends.");
+        return false;
+      }
+      try {
+        const response = await chatApi.send(trimmed, activeSessionName);
+        if (response.queued && response.interim) {
+          const item = response.interim;
+          setQueued(current => (current.some(q => q.id === item.id) ? current : [...current, { id: item.id, text: item.text }]));
+        } else if (response.accepted) {
+          appendUserMessage(trimmed, 'local');
+        }
+        return true;
+      } catch (sendError) {
+        setError(String(sendError));
+        return false;
+      }
+    }
 
     setError(null);
     busyRef.current = true;
@@ -1640,6 +1778,24 @@ export function useChatSession(activeSessionName: string | null) {
 
   // Receipts belong to the session they arrived for.
   useEffect(() => { setReceipts([]); }, [activeSessionName]);
+  // Waiting messages belong to their session; refetch them when the session changes.
+  useEffect(() => {
+    setQueued([]);
+    if (!activeSessionName) return;
+    chatApi.listInterim(activeSessionName)
+      .then(res => setQueued((res.items || []).map(item => ({ id: item.id, text: item.text }))))
+      .catch(() => undefined);
+  }, [activeSessionName]);
+
+  const cancelQueued = useCallback(async (id: string) => {
+    if (!activeSessionName) return;
+    try {
+      await chatApi.cancelInterim(id, activeSessionName);
+    } catch {
+      // 404: already delivered; the interim_delivered event moves it into the transcript.
+    }
+    setQueued(current => current.filter(q => q.id !== id));
+  }, [activeSessionName]);
 
   return {
     messages,
@@ -1648,6 +1804,7 @@ export function useChatSession(activeSessionName: string | null) {
     streaming,
     waitingForFirstToken,
     historyLoading,
+    historyCached,
     historyProgress,
     activityLabel,
     sseConnected,
@@ -1655,6 +1812,8 @@ export function useChatSession(activeSessionName: string | null) {
     artifactRevision,
     hasMore,
     loadingOlder,
+    queued,
+    cancelQueued,
     sendMessage,
     stop,
     retry,

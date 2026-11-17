@@ -61,7 +61,7 @@ export function ArtifactStrip({
   useEffect(() => {
     void load();
     if (!sessionName) return undefined;
-    const timer = setInterval(() => { void load(); }, 5000);
+    const timer = setInterval(() => { if (AppState.currentState !== 'background' && AppState.currentState !== 'inactive') void load(); }, 5000);
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') void load();
     });

@@ -153,6 +153,23 @@ before the per-part matcher runs. The index rebuilds when the history length
 changes. Queries under 3 characters fall back to a linear scan. Matching is
 exact-substring lexical with no vector DB or embeddings.
 
+## Messages while the model works
+
+You can send a message while a turn is running. It does not interrupt the turn.
+
+1. The message waits in the session's inbox (`mu/session/interim.py`).
+2. At the next step (after the current tool results, before the next model call), the agent loop adds it to the conversation as a normal user message.
+3. If the model was about to finish, the turn keeps going so it can answer.
+4. Anything still waiting when the turn ends starts the next turn. Container sessions always work this way, because their turns run in the worker.
+
+On each surface:
+
+- **Web:** type and press Enter while the model works. The message shows above the composer as *Queued*, with Cancel, until it is delivered.
+- **Android:** the same. With an empty box the button is Stop; with text it is Send.
+- **Terminal:** type during the turn and press Enter. The line shows as queued and joins at the next step. Shift+Tab still toggles YOLO; Ctrl-C still stops the turn, and anything left in the queue is shown back instead of being sent.
+
+Limits: attachments can't join a running turn, and at most 20 messages can wait at once. A message can be cancelled until it is delivered (`DELETE /api/chat/interim/{id}`).
+
 ## Session capability types
 
 A session's capability type is independent of its strategy mode:

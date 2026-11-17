@@ -12,7 +12,7 @@ function Harness(props: Partial<ComposerProps> & { initial?: string }) {
 }
 const wrap = (node: React.ReactElement) => render(<ThemeProvider statusBar={false}>{node}</ThemeProvider>);
 
-it('sends only with content, and becomes Stop while busy', () => {
+it('sends only with content; while busy an empty box offers Stop', () => {
   const onSend = jest.fn();
   const onStop = jest.fn();
   const ui = wrap(<Harness onSend={onSend} onStop={onStop} />);
@@ -20,9 +20,20 @@ it('sends only with content, and becomes Stop while busy', () => {
   fireEvent.changeText(ui.getByTestId('composer-input'), 'hello');
   fireEvent.press(ui.getByTestId('composer-send'));
   expect(onSend).toHaveBeenCalledTimes(1);
-  ui.rerender(<ThemeProvider statusBar={false}><Harness onSend={onSend} onStop={onStop} busy initial="more" /></ThemeProvider>);
+  ui.rerender(<ThemeProvider statusBar={false}><Harness onSend={onSend} onStop={onStop} busy /></ThemeProvider>);
+  fireEvent.changeText(ui.getByTestId('composer-input'), '');
   fireEvent.press(ui.getByTestId('composer-stop'));
   expect(onStop).toHaveBeenCalled();
+});
+
+it('while busy, typed text sends (queued for the model\'s next step) instead of stopping', () => {
+  const onSend = jest.fn();
+  const onStop = jest.fn();
+  const ui = wrap(<Harness onSend={onSend} onStop={onStop} busy initial="also check the docs" />);
+  expect(ui.queryByTestId('composer-stop')).toBeNull();
+  fireEvent.press(ui.getByTestId('composer-send'));
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(onStop).not.toHaveBeenCalled();
 });
 
 it('still sends a slash command while busy', () => {

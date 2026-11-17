@@ -11,14 +11,19 @@ from mu.session.visibility import is_user_visible_session
 from mu.threads.model import ensure_thread_meta, thread_parents
 
 from . import sessions as legacy
+from ._session_summary import read_session_card
 
 
 router = APIRouter()
 
 
 def _saved_data(name: str) -> Dict[str, Any]:
-    value = legacy._read_session_data(name)
-    return value if isinstance(value, dict) else {}
+    """Card fields (variables, thread_meta, ...) of a saved session; never the whole document."""
+    try:
+        path = os.path.join(legacy._safe_session_dir(name), "session.json")
+    except Exception:  # noqa: BLE001 — an invalid name has no saved data
+        return {}
+    return read_session_card(path)
 
 
 def _loaded_data(state, name: str) -> Dict[str, Any]:

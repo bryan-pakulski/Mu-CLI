@@ -459,6 +459,21 @@ def _pause_mission_on_interrupt(session) -> None:
         logger.debug("loop mission pause on interrupt failed", exc_info=True)
 
 
+def _deliver_interim(session, turn_start_index) -> bool:
+    """Append waiting interim messages to history; True when any were delivered."""
+    from mu.session.interim import deliver_pending
+
+    items = deliver_pending(session)
+    if not items:
+        return False
+    try:
+        session.session_manager.save_history_turn(session.folder_context)
+    except Exception:  # noqa: BLE001 - persistence retries at the next save
+        logger.debug("interim save deferred", exc_info=True)
+    logger.info(f"Delivered {len(items)} interim message(s) into the running turn.")
+    return True
+
+
 def run_turn(session, text, *, origin="user"):
     logger.info(f"Sending message: {text[:100]}...")
     session.paused_execution_text = None
@@ -1159,6 +1174,13 @@ def run_turn(session, text, *, origin="user"):
                     break
             except Exception:  # noqa: BLE001
                 pass
+        # Interim messages the user sent while this turn ran join the conversation
+        # here: after the previous step's tool results, before the next provider call.
+        if iteration > 0 and _deliver_interim(session, turn_start_index):
+            messages = session._build_messages_from_history(
+                session._prepare_runtime_history(turn_start_index),
+                {"role": "system", "parts": []},
+            )[:-1]
         iteration += 1
         session._trace_current_iter = iteration  # run tracer: compaction-kind iter
         _trace_iter_start = time.monotonic()  # run tracer: per-iter wall clock
@@ -2100,6 +2122,15 @@ def run_turn(session, text, *, origin="user"):
                                 {"role": "system", "parts": []},
                             )[:-1]
                             continue
+
+                # The model would stop here; a message the user sent meanwhile keeps
+                # the turn going so it is answered now rather than after the turn.
+                if _deliver_interim(session, turn_start_index):
+                    messages = session._build_messages_from_history(
+                        session._prepare_runtime_history(turn_start_index),
+                        {"role": "system", "parts": []},
+                    )[:-1]
+                    continue
 
                 if session.ui:
                     session.ui.show_info(

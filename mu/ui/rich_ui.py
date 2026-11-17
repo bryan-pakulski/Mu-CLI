@@ -49,6 +49,11 @@ class RichUI:
         # marker was printed (for in-place rewriting).
         self._pending_tools: list = []
         self._tool_clock = None
+        # Typing while a turn runs (begin_turn_input): the reader thread, its stop
+        # event, the saved terminal mode, where finished lines go, and the draft.
+        self._turn_input = None
+        self._interim_sink = None
+        self._interim_draft = ""
 
     # -------------------------------------------------- live streaming surface
 
@@ -212,13 +217,16 @@ class RichUI:
         self.input_handler.set_provider_source(source)
 
     def confirm(self, message, default=True):
-        return Confirm.ask(message, default=default)
+        with self._turn_input_paused():
+            return Confirm.ask(message, default=default)
 
     def prompt_choices(self, message, choices, default=None):
-        return Prompt.ask(message, choices=choices, default=default)
+        with self._turn_input_paused():
+            return Prompt.ask(message, choices=choices, default=default)
 
     def prompt(self, message, default=None):
-        return Prompt.ask(message, default=default)
+        with self._turn_input_paused():
+            return Prompt.ask(message, default=default)
 
     def request_tool_approval(
         self,
@@ -802,12 +810,29 @@ class RichUI:
         raw = raw.replace("YOLO:on", suffix)
         return raw
 
-    def _start_yolo_status_watcher(self, *, status, base_message, stop_event):
-        fd = None
-        old_attrs = None
+    # ------------------------------------------------ typing during a turn
+
+    def begin_turn_input(self, sink):
+        """Read keys while a turn runs: lines go to ``sink`` (interim messages).
+
+        Shift+Tab toggles YOLO. The draft shows in the generation footer. Only on
+        a real terminal; prompts that read stdin pause the reader (_turn_input_paused).
+        """
+        self._interim_sink = sink
+        self._interim_draft = ""
+        self._start_turn_reader()
+
+    def end_turn_input(self):
+        self._stop_turn_reader()
+        self._interim_sink = None
+        self._interim_draft = ""
+
+    def _start_turn_reader(self):
+        if self._turn_input is not None or self._interim_sink is None:
+            return
         try:
             if not sys.stdin.isatty():
-                return None
+                return
             fd = sys.stdin.fileno()
             import termios
             import tty
@@ -815,37 +840,84 @@ class RichUI:
             old_attrs = termios.tcgetattr(fd)
             tty.setcbreak(fd)
         except Exception:
-            return None
+            return
+        from .interim_input import InterimLineEditor
 
-        def _watch():
-            buffer = ""
-            try:
-                while not stop_event.is_set():
+        stop = threading.Event()
+        editor = InterimLineEditor()
+
+        def _read():
+            while not stop.is_set():
+                try:
                     ready, _, _ = select.select([fd], [], [], 0.1)
                     if not ready:
                         continue
-                    chunk = os.read(fd, 32).decode(errors="ignore")
-                    if not chunk:
-                        continue
-                    combined = buffer + chunk
-                    while "\x1b[Z" in combined:
-                        combined = combined.replace("\x1b[Z", "", 1)
-                        enabled = self.input_handler.toggle_yolo_mode()
-                        status.update(self._status_with_yolo(base_message, enabled))
-                    buffer = combined[-6:]
-                    time.sleep(0.02)
-            finally:
-                if old_attrs is not None and fd is not None:
-                    try:
-                        import termios
+                    chunk = os.read(fd, 64).decode(errors="ignore")
+                except Exception:
+                    return
+                if not chunk:
+                    continue
+                lines, toggles = editor.feed(chunk)
+                for _ in range(toggles):
+                    enabled = self.input_handler.toggle_yolo_mode()
+                    live = self._gen_live
+                    if live is not None:
+                        live.update(self._status_with_yolo(live._status_message, enabled))
+                self._interim_draft = editor.line
+                for text in lines:
+                    self._submit_interim(text)
 
-                        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
-                    except Exception:
-                        pass
+        thread = NamedThread(target=_read, daemon=True, name="rich-ui-turn-input")
+        self._turn_input = (thread, stop, fd, old_attrs)
+        thread.start()
 
-        watcher = NamedThread(target=_watch, daemon=True, name="rich-ui-watcher")
-        watcher.start()
-        return watcher
+    def _stop_turn_reader(self):
+        state, self._turn_input = self._turn_input, None
+        if state is None:
+            return
+        thread, stop, fd, old_attrs = state
+        stop.set()
+        try:
+            thread.join(timeout=0.5)
+        except Exception:
+            pass
+        try:
+            import termios
+
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        except Exception:
+            pass
+
+    @contextmanager
+    def _turn_input_paused(self):
+        """Prompts read stdin themselves; the key reader steps aside meanwhile."""
+        active = self._turn_input is not None
+        if active:
+            self._stop_turn_reader()
+        try:
+            yield
+        finally:
+            if active:
+                self._start_turn_reader()
+
+    def _submit_interim(self, text):
+        sink = self._interim_sink
+        if sink is None:
+            return
+        try:
+            sink(text)
+        except ValueError as exc:
+            self.console.print(Text(f"Not sent: {exc}", style="wash.danger"))
+            return
+        self.console.print(Text(f"› {text}", style="wash.ink2"))
+        self.console.print(Text("  queued · joins the turn at its next step", style="wash.muted"))
+
+    def interim_delivered(self, items):
+        """Interim messages joined the running turn (mu.session.interim.deliver_pending)."""
+        count = len(items or [])
+        if count:
+            noun = "message" if count == 1 else "messages"
+            self.console.print(Text(f"  {count} queued {noun} delivered to the model", style="wash.muted"))
 
     # ------------------------------------------------------ tool markers
 
@@ -1102,8 +1174,6 @@ class _GenerationLive:
         self._tool_call_log: list = []
         self._live = None
         self._lock = threading.Lock()
-        self._watcher_stop = threading.Event()
-        self._watcher = None
         self._spinner = Spinner("wash", style="wash.running")
 
     # ---------------------------------------------------------- lifecycle
@@ -1128,22 +1198,9 @@ class _GenerationLive:
             auto_refresh=True,
         )
         self._live.start()
-        # YOLO toggle watcher (Shift+Tab) still works through the same
-        # update mechanism — it changes the status footer text.
-        self._watcher = self.ui._start_yolo_status_watcher(
-            status=self,
-            base_message=self._status_message,
-            stop_event=self._watcher_stop,
-        )
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        self._watcher_stop.set()
-        if self._watcher is not None:
-            try:
-                self._watcher.join(timeout=0.2)
-            except Exception:
-                pass
         if self._live is not None:
             try:
                 self._live.stop()
@@ -1195,7 +1252,7 @@ class _GenerationLive:
             self._tool_call_log.append(str(tool_name or ""))
 
     def update(self, new_message: str) -> None:
-        """Compat with the old `console.status` API + the YOLO watcher."""
+        """Compat with the old `console.status` API; Shift+Tab updates YOLO here."""
         self._status_message = str(new_message or "")
 
     # ------------------------------------------------- render
@@ -1221,4 +1278,10 @@ class _GenerationLive:
         if not final and self._status_message:
             self._spinner.text = Text(f" {self._status_message}", style="wash.muted")
             parts.append(self._spinner)
+        if not final and self.ui._turn_input is not None:
+            draft = self.ui._interim_draft
+            parts.append(
+                Text(f"› {draft}▏", style="wash.ink2") if draft
+                else Text("Type to add a message at the next step · Ctrl-C stops", style="wash.hint")
+            )
         return Group(*parts) if parts else Text("")

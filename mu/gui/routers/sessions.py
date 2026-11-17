@@ -28,7 +28,7 @@ from mu.container.load_errors import describe_container_load_error
 from mu.container.network import DEFAULT_EGRESS_ALLOW
 from mu.gui.async_utils import run_sync_responsive
 from mu.tools.capabilities import normalize_session_type
-from mu.gui.routers._session_summary import read_session_summary
+from mu.gui.routers._session_summary import read_session_card, read_session_summary
 from mu.threads.model import ensure_thread_meta
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -481,37 +481,15 @@ def _summarize(
         mtime = os.path.getmtime(path)
     except OSError:
         mtime = 0.0
-    # Round-44 F10: bounded summary read — a 200k-message session.json is
-    # many MB, but a six-field card needs only revision + session_type +
-    # container_name. Round-50 F1: session saves now serialize card
-    # metadata BEFORE the history blob (manager._save_history_locked key
-    # order), so the bounded head scan resolves every card key on files
-    # written by this build. The full-decode fallback still exists for
-    # LEGACY files (history serialized first — the head scan hits the
-    # 256 KiB cap before the cards), but those are progressively rewritten
-    # in the new order on the next save, so the O(history) fallback decays
-    # to zero instead of running on every poll.
-    data = read_session_summary(path)
+    # The card needs only revision + session_type + container name + thread
+    # identity. They are read from the head of the document (saves serialize
+    # them before the history blob) and cached until the file changes, so a
+    # poll of an unchanged session costs one stat.
+    data = read_session_card(path)
     unreadable = not data and os.path.exists(path) and not os.access(path, os.R_OK)
     variables = data.get("variables") or {}
     container_config = data.get("container_config") or {}
     thread_meta = ensure_thread_meta(name, data.get("thread_meta"))
-    try:
-        revision = int(data.get("revision", 0) or 0)
-    except (TypeError, ValueError):
-        revision = 0
-    if os.path.getsize(path) > 262_144 and (
-        not data
-        or "variables" not in data
-        or "container_config" not in data
-        or "revision" not in data
-    ):
-        # Round-50 F1: legacy file (card keys serialized after a huge
-        # history). One full decode keeps cards correct; the next save
-        # rewrites the file with cards first, ending future fallbacks.
-        data = _read_session_data(name) or {}
-    variables = data.get("variables") or {}
-    container_config = data.get("container_config") or {}
     try:
         revision = int(data.get("revision", 0) or 0)
     except (TypeError, ValueError):
@@ -1894,7 +1872,7 @@ async def load_session(
             "session_type": normalize_session_type(session.variables.get("session_type")),
         }
 
-    existing = _read_session_data(name)
+    existing = await asyncio.to_thread(_read_session_data, name)
     # Threads load-resilience (bug 1): a registered thread whose session dir
     # is gone is an orphan — 404 with actionable detail instead of the
     # misleading "provider and model are required to create it" creation hint.
@@ -2007,7 +1985,9 @@ async def load_session(
                 }
             )
             session.container_ref = container_ref
-        session.session_manager.save_history(session.folder_context)
+        # Rewriting the whole document is slow for a large session; keep the
+        # event loop (SSE, other clients) responsive while it is written.
+        await asyncio.to_thread(session.session_manager.save_history, session.folder_context)
         session.sync_runtime_state()
 
     return {

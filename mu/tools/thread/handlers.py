@@ -120,6 +120,17 @@ def get_thread_activity(args, context):
             "content": {"type": "string"},
             "reply_to": {"type": "string"},
             "related_paths": {"type": "array", "items": {"type": "string"}},
+            "kind": {
+                "type": "string",
+                "enum": ["request", "update"],
+                "default": "request",
+                "description": (
+                    "request: needs the peer to act; wakes it if idle. update: for "
+                    "information only (status, progress, done); never wakes the peer, "
+                    "which sees it on its next turn. Parked peers wake only for replies "
+                    "to their own messages."
+                ),
+            },
         },
         "required": ["target_thread_id", "content"],
     },
@@ -139,8 +150,11 @@ def send_thread_message(args, context):
             args.get("content", ""),
             reply_to=str(args.get("reply_to") or ""),
             related_paths=args.get("related_paths") or [],
+            kind="update" if args.get("kind") == "update" else "message",
         )
-        return _ok("Message sent; the peer will be woken if idle.", message)
+        if message.get("wakes_recipient"):
+            return _ok("Message sent; the peer will be woken if idle.", message)
+        return _ok("Message sent; the peer sees it on its next turn (not woken).", message)
     except Exception as exc:
         return _error(exc)
 
@@ -358,3 +372,37 @@ def request_thread_claim_override(args, context):
     except Exception as exc:
         return _error(exc)
 
+
+
+@tool(
+    name="park_thread",
+    phase="thread",
+    description=(
+        "Park this thread when its work is finished or it only waits for news: peer "
+        "messages stop waking it, except replies to its own messages and path "
+        "conflicts. parked=false makes it wakeable again. A turn the user starts "
+        "unparks it."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "parked": {"type": "boolean", "default": True},
+            "note": {"type": "string", "description": "What it is waiting for, shown to peers."},
+        },
+    },
+    requires_approval=False,
+    execution_kind="coordination",
+    preview_policy="none",
+    server_policy="session_only",
+    group="thread",
+)
+def park_thread(args, context):
+    try:
+        _session, coordinator, meta = _runtime(context)
+        if args.get("parked", True) is False:
+            coordinator.unpark(meta.thread_id)
+            return _ok("Thread unparked; peer requests wake it again.", {"parked": False})
+        thread = coordinator.park(meta.thread_id, str(args.get("note") or ""))
+        return _ok("Thread parked; only replies to its messages and path conflicts wake it.", thread)
+    except Exception as exc:
+        return _error(exc)

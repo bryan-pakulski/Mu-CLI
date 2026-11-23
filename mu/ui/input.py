@@ -49,6 +49,13 @@ def _mode_choices():
 MODE_CHOICES = _mode_choices()
 
 
+def _accent_choices():
+    """/accent completions: auto plus every tokens.json accent."""
+    from mu.ui.theme.accent import names
+
+    return ["auto", *names()]
+
+
 def get_session_names():
     if not os.path.exists(HISTORY_DIR):
         return []
@@ -608,6 +615,7 @@ class InputHandler:
             "/mode": mode_completer,
             "/plan": plan_completer,
             "/yolo": None,
+            "/accent": FuzzyWordCompleter(_accent_choices()),
             "/agentic": None,
             "/thinking": None,
             "/effort": FuzzyWordCompleter(["none", "minimal", "low", "medium", "high", "xhigh", "max", "default"]),

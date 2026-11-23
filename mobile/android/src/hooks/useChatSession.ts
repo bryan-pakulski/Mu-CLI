@@ -763,6 +763,10 @@ export function useChatSession(activeSessionName: string | null) {
   const messagesRef = useRef<ChatMessage[]>([]);
   const busyRef = useRef(false);
   const sseConnectedRef = useRef(false);
+  // A reload that waits for streaming answer text to end (resyncLive), and whether this
+  // session's stream has opened before (a later open is a reconnect).
+  const resyncPendingRef = useRef(false);
+  const streamOpenedRef = useRef(false);
   const lastSessionRef = useRef<string | null>(null);
   const historyHydratedRef = useRef<string | null>(null);
   const historyRequestRef = useRef<{ sessionName: string; promise: Promise<void> } | null>(null);
@@ -1175,6 +1179,20 @@ export function useChatSession(activeSessionName: string | null) {
     }
   }, [activeSessionName, loadHistory]);
 
+  // Reload the transcript now, even mid-turn: this phone missed live events (a reconnect that
+  // could not resume, a partial replay, or events the server dropped), so its working steps are
+  // stale. Answer text still streaming isn't saved yet; that reload waits for assistant_end.
+  const resyncLive = useCallback(() => {
+    const streamingText = messagesRef.current.some(message =>
+      message.role === 'assistant' && message.streaming && message.text.trim().length > 0);
+    if (busyRef.current && streamingText) {
+      resyncPendingRef.current = true;
+      return;
+    }
+    resyncPendingRef.current = false;
+    void loadHistory(false);
+  }, [loadHistory]);
+
   const handleEvent = useCallback((event: StreamEvent) => {
     if (!eventBelongsToSession(event, activeSessionName)) return;
     const kind = event.kind;
@@ -1191,7 +1209,14 @@ export function useChatSession(activeSessionName: string | null) {
       // A load that finished moments ago (opening the session) is already current.
       const loaded = historyLoadedRef.current;
       const fresh = !!loaded && loaded.sessionName === activeSessionName && Date.now() - loaded.at < HISTORY_FRESH_MS;
-      if (!busy && !fresh) void loadHistory(false);
+      if (event.resume === 'partial') resyncLive();
+      else if (!busy && !fresh) void loadHistory(false);
+      return;
+    }
+
+    // The server dropped events for this stream (it fell behind): reload.
+    if (kind === 'resync') {
+      resyncLive();
       return;
     }
 
@@ -1350,6 +1375,12 @@ export function useChatSession(activeSessionName: string | null) {
       // streamed text is in state when streaming is retired.
       flushPendingDeltas();
       finalizeAssistant(String(event.turn_id || 'active-turn'));
+      // The answer just ended (messagesRef still shows it streaming until the next render), so
+      // the reload resyncLive put off runs now.
+      if (resyncPendingRef.current) {
+        resyncPendingRef.current = false;
+        void loadHistory(false);
+      }
       if (busyRef.current) {
         setWaitingForFirstToken(true);
         setActivityLabel('Finishing');
@@ -1535,6 +1566,7 @@ export function useChatSession(activeSessionName: string | null) {
     }
   }, [
     activeSessionName,
+    resyncLive,
     appendAssistantDelta,
     appendUserMessage,
     finalizeAssistant,
@@ -1600,11 +1632,17 @@ export function useChatSession(activeSessionName: string | null) {
       return undefined;
     }
 
+    streamOpenedRef.current = false;
+    resyncPendingRef.current = false;
     void loadHistory(false);
     subscriptionRef.current = subscribeToEvents({
-      onOpen: () => {
+      onOpen: info => {
         setSseConnected(true);
         void syncSessionState();
+        // A reopened stream that could not resume from its last event missed what happened
+        // meanwhile: reload the running turn now instead of when it ends.
+        if (streamOpenedRef.current && !info?.resumed) resyncLive();
+        streamOpenedRef.current = true;
       },
       onMessage: handleEvent,
       onError: () => {
@@ -1661,7 +1699,7 @@ export function useChatSession(activeSessionName: string | null) {
       stateAbortRef.current?.abort();
       stateAbortRef.current = null;
     };
-  }, [activeSessionName, handleEvent, loadHistory, reconnectKey, syncSessionState]);
+  }, [activeSessionName, handleEvent, loadHistory, reconnectKey, resyncLive, syncSessionState]);
 
   const sendMessage = useCallback(async (text: string, attachments: AttachmentDescriptor[] = []) => {
     let trimmed = text.trim();

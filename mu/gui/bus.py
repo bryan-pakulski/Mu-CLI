@@ -54,7 +54,7 @@ _REPLACEABLE_KINDS = frozenset({
 
 
 class _Subscriber:
-    __slots__ = ("queue", "filters", "group_filters", "last_seq")
+    __slots__ = ("queue", "filters", "group_filters", "last_seq", "lost", "resume")
 
     def __init__(self, queue: "asyncio.Queue[Dict[str, Any]]",
                  filters: Optional[set], group_filters: Optional[set] = None) -> None:
@@ -62,6 +62,12 @@ class _Subscriber:
         self.filters = filters
         self.group_filters = group_filters
         self.last_seq = 0
+        # True once this subscriber missed an event it should have had (its
+        # queue overflowed, its replay was cut short, or the bus dropped one).
+        # The stream then tells the client to reload instead of going stale.
+        self.lost = False
+        # Outcome of a Last-Event-ID resume: None (none asked), "complete", "partial".
+        self.resume: Optional[str] = None
 
 
 class EventBus:
@@ -87,6 +93,9 @@ class EventBus:
         self._ingress_lock = threading.Lock()
         self._drain_scheduled = False
         self._dropped_count = 0
+        # Set when the ingress drops an event that no later event replaces;
+        # the next drain marks every subscriber lost.
+        self._ingress_lost = False
         # How each session's last turn ended ({status, error, at}), so the session list can show
         # a background session that errored or was interrupted, even after a page reload.
         self.outcomes: Dict[str, Dict[str, Any]] = {}
@@ -128,8 +137,27 @@ class EventBus:
         self._subscribers.append(sub)
         self._session_filters[queue] = sub.filters
         if last_event_id is not None:
-            self._replay_into(sub, last_event_id)
+            sub.resume = "complete" if self._replay_into(sub, last_event_id) else "partial"
         return queue
+
+    def _subscriber(self, queue: asyncio.Queue) -> Optional[_Subscriber]:
+        for sub in self._subscribers:
+            if sub.queue is queue:
+                return sub
+        return None
+
+    def resume_status(self, queue: asyncio.Queue) -> Optional[str]:
+        """How the subscription's Last-Event-ID resume went (None if none was asked)."""
+        sub = self._subscriber(queue)
+        return sub.resume if sub is not None else None
+
+    def take_lost(self, queue: asyncio.Queue) -> bool:
+        """True (once) when this subscriber missed events since the last call."""
+        sub = self._subscriber(queue)
+        if sub is None or not sub.lost:
+            return False
+        sub.lost = False
+        return True
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         for sub in list(self._subscribers):
@@ -157,8 +185,14 @@ class EventBus:
             )
         )
 
-    def _replay_into(self, sub: _Subscriber, last_event_id: int) -> None:
-        """Re-queue replayed events newer than last_event_id (F2)."""
+    def _replay_into(self, sub: _Subscriber, last_event_id: int) -> bool:
+        """Re-queue replayed events newer than last_event_id (F2).
+
+        Returns False when the replay cannot be complete: the cursor is older
+        than the ring, or the queue filled before every missed event fit.
+        """
+        oldest = self.oldest_seq()
+        complete = oldest is None or last_event_id >= oldest - 1
         for seq, event in list(self._replay):
             if seq <= last_event_id:
                 continue
@@ -168,9 +202,9 @@ class EventBus:
                 sub.queue.put_nowait(dict(event, replayed=True))
             except asyncio.QueueFull:
                 # Reconnect with a too-old cursor — replay would push out
-                # live events. Stop replaying; the client resyncs via the
-                # next session snapshot.
-                break
+                # live events. Stop replaying; the client reloads instead.
+                return False
+        return complete
 
     def replay_since(self, last_event_id: int) -> List[Dict[str, Any]]:
         """Events after last_event_id still in the ring (oldest first)."""
@@ -221,8 +255,8 @@ class EventBus:
                 sub.queue.put_nowait(stamp)
             except asyncio.QueueFull:
                 # F2: slow-consumer overflow drops the OLDEST queued event;
-                # the client detects the gap via the monotonic seq and the
-                # reconnect replays from the ring.
+                # the subscriber is marked lost so its client reloads.
+                sub.lost = True
                 try:
                     sub.queue.get_nowait()
                     sub.queue.put_nowait(stamp)
@@ -256,6 +290,7 @@ class EventBus:
                             break
                     if not dropped:
                         self._ingress.popleft()
+                        self._ingress_lost = True
                     self._dropped_count += 1
                 self._ingress.append(event)
                 if self._drain_scheduled:
@@ -275,6 +310,10 @@ class EventBus:
             batch = list(self._ingress)
             self._ingress.clear()
             self._drain_scheduled = False
+            lost, self._ingress_lost = self._ingress_lost, False
+        if lost:
+            for sub in self._subscribers:
+                sub.lost = True
         for event in batch:
             try:
                 self._publish_now(event)

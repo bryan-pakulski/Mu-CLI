@@ -138,7 +138,13 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   const pendingCheckpointIndexRef = useRef<number | null>(null);
   const checkpointJumpAttemptsRef = useRef(0);
   const olderCheckpointAnchorRef = useRef<string | null | undefined>(undefined);
+  // Following the bottom is the user's choice: a drag or fling stops it, and only coming to
+  // rest at the bottom resumes it. Scroll events never re-enable it mid-gesture, so content
+  // growing while a finger is down can't pull the list back.
   const followOutputRef = useRef(true);
+  const gestureRef = useRef(false);
+  const atEndRef = useRef(true);
+  const contentHeightRef = useRef(0);
   const scrollThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visualizationActiveRef = useRef(false);
   const completion = useCommandCompletion();
@@ -249,22 +255,29 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   const streamingRef = useRef(streaming);
   streamingRef.current = streaming;
   // Streaming grows the list many times per second: follow it, throttled.
-  const scrollToBottom = useCallback(() => {
+  const scrollToBottom = useCallback((_width?: number, height?: number) => {
+    // Only growth is followed: a row collapsing or being re-measured never moves the list.
+    const grew = typeof height !== 'number' || height > contentHeightRef.current;
+    if (typeof height === 'number') contentHeightRef.current = height;
     if (!settledRef.current) {
       flatListRef.current?.scrollToEnd({ animated: false });
       if (settleTimerRef.current) settleSoon(settleDelayRef.current);
       return;
     }
+    if (!grew || gestureRef.current) return;
     if (!streamingRef.current || !followOutputRef.current || visualizationActiveRef.current) return;
     if (scrollThrottleRef.current) return;
     scrollThrottleRef.current = setTimeout(() => {
       scrollThrottleRef.current = null;
-      if (streamingRef.current && followOutputRef.current && !visualizationActiveRef.current) flatListRef.current?.scrollToEnd({ animated: false });
+      if (streamingRef.current && followOutputRef.current && !gestureRef.current && !visualizationActiveRef.current) {
+        flatListRef.current?.scrollToEnd({ animated: false });
+      }
     }, 48);
   }, [settleSoon]);
 
   const goToEnd = useCallback(() => {
     followOutputRef.current = true;
+    atEndRef.current = true;
     setAtEnd(true);
     flatListRef.current?.scrollToEnd({ animated: true });
   }, []);
@@ -352,10 +365,34 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
       loadingOlderRef.current = true;
       void loadOlderHistory().finally(() => { loadingOlderRef.current = false; });
     }
-    const end = distanceFromEnd <= 100;
-    if (!visualizationActiveRef.current) followOutputRef.current = end;
-    setAtEnd(end);
+    // Hysteresis: "at the end" starts within 24px and ends past 100px, so hovering near the
+    // edge doesn't flip it (and re-render the screen) on every event.
+    const end = atEndRef.current ? distanceFromEnd <= 100 : distanceFromEnd <= 24;
+    if (end !== atEndRef.current) {
+      atEndRef.current = end;
+      setAtEnd(end);
+    }
+    // Leaving the end always stops following; arriving re-enables it only once no gesture is
+    // moving the list (see onScrollEnd).
+    if (!end) followOutputRef.current = false;
+    else if (!gestureRef.current && !visualizationActiveRef.current) followOutputRef.current = true;
   }, [hasMore, loadOlderHistory, loadingOlder]);
+
+  const onScrollBegin = useCallback(() => {
+    gestureRef.current = true;
+    followOutputRef.current = false;
+  }, []);
+  // A drag ends either at rest or with a fling (momentum begins); only the final stop decides.
+  const onScrollEnd = useCallback((event: any) => {
+    const native = event?.nativeEvent;
+    gestureRef.current = false;
+    if (!native) return;
+    const distanceFromEnd = Math.max(0, native.contentSize.height - native.layoutMeasurement.height - native.contentOffset.y);
+    const end = distanceFromEnd <= 24;
+    atEndRef.current = end;
+    setAtEnd(end);
+    if (!visualizationActiveRef.current) followOutputRef.current = end;
+  }, []);
 
   const hint = prompt ? (
     <View style={styles.hintRow}>
@@ -382,7 +419,9 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
           windowSize={9}
           removeClippedSubviews={false}
           contentContainerStyle={[styles.list, messages.length === 0 && !prompt ? styles.listEmpty : null]}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          // Only while older messages load in above: during streaming it fought the follow-to-end
+          // scroll and re-anchored on every row measurement, which made the bottom jump.
+          maintainVisibleContentPosition={loadingOlder ? { minIndexForVisible: 0 } : undefined}
           keyboardShouldPersistTaps="always"
           keyboardDismissMode="none"
           onScroll={onScroll}
@@ -390,9 +429,16 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
           viewabilityConfig={viewabilityConfigRef.current}
           onScrollToIndexFailed={onCheckpointScrollFailed}
           scrollEventThrottle={32}
-          onScrollBeginDrag={() => { followOutputRef.current = false; }}
+          onScrollBeginDrag={onScrollBegin}
+          onScrollEndDrag={event => {
+            // A fling continues as momentum; its end is reported by onMomentumScrollEnd.
+            const velocity = event?.nativeEvent?.velocity?.y ?? 0;
+            if (Math.abs(velocity) < 0.05) onScrollEnd(event);
+          }}
+          onMomentumScrollBegin={() => { gestureRef.current = true; }}
+          onMomentumScrollEnd={onScrollEnd}
           onContentSizeChange={scrollToBottom}
-          onLayout={scrollToBottom}
+          onLayout={() => scrollToBottom()}
           ListHeaderComponent={
             <View>
               {loadingOlder ? <View style={styles.loadingOlder}><GeneratingIndicator label="Loading older messages" /></View> : null}

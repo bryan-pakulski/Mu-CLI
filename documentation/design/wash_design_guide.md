@@ -434,6 +434,14 @@ reproducible, themable, and small (about 25 KB WebP).
    `ambient-<page>-<theme>` 960/1920/3840, Android base and @2x) and a
    `scenery` entry with its `pages`, then run `scripts/design/build_tokens.py`
    (it also writes Android's `washArt.generated.ts`).
+   **Accent** (Settings → Appearance on web and Android; `/accent` in the
+   terminal) overrides the accent everywhere, in every theme, palette and
+   scenery. Choices live in tokens.json `accents.choices` (12); the eight
+   pigments reuse each theme's own tones and `accents.hues` adds the rest per
+   theme. Automatic (the default) keeps the per-place or scenery accent. The web
+   sets `html[data-accent]`, which supplies `--mu-pick-accent-*`; every
+   `--wash-accent-*` and `--mu-accent*` falls back to its usual value when unset.
+   `check_contrast.py` checks every hue's ink on every surface.
 3. **Bottom edges dissolve into canvas.** Art never has a hard bottom edge,
    just as Duna's hero dissolves into the page.
 4. **Dusk gets its own paintings.** Do not darken a Paper wash with a filter.

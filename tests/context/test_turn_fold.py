@@ -193,14 +193,14 @@ def test_fold_respects_protected_failed_and_signed_results(session):
     sm = session.session_manager
     session.variables["turn_fold_keep_recent_results"] = 0
     start = _turn(sm, prompt="ask", n_results=4, payload="x\n" * 1000, cid_prefix="c")
-    # Result 0 failed; result 1 is a provider-signed bundle; result 2 pinned.
+    # Result 0 failed; result 1 answers a provider-signed call (the call stays verbatim, the
+    # result still folds); result 2 pinned.
     sm.history[start + 2]["parts"][0]["tool_result"] = "Error: boom"
     sm.history[start + 3]["parts"][0]["thought_signature"] = "sig"
     sm.protected_indices = {start + 6}
     result = fold_completed_turn(session, turn_start_index=start)
-    # Only result 3 (index start+8) is clearable.
-    assert len(result["changed"]) == 1
-    assert {e["history_index"] for e in sm.context_retention.values()} == {start + 8}
+    assert len(result["changed"]) == 2
+    assert {e["history_index"] for e in sm.context_retention.values()} == {start + 4, start + 8}
 
 
 def test_fold_is_idempotent_across_repeat_calls(session):
@@ -232,3 +232,69 @@ def test_loop_body_seam_folds_and_swallows_errors(session, monkeypatch):
 
     monkeypatch.setattr("mu.session.context_maintenance.fold_completed_turn", _boom)
     assert loop_body._fold_turn_context(session, start, 8) is None
+
+
+# ------------------------------------------------------------------ in-turn fold
+
+
+def test_in_turn_fold_clears_older_results_once_the_turn_passes_its_budget(session):
+    from mu.session.context_maintenance import candidates, fold_in_turn, projected_turn_tokens
+
+    sm = session.session_manager
+    session.variables["tool_result_floor"] = 2
+    start = _turn(sm, prompt="long task", n_results=8, payload="y\n" * 1000, cid_prefix="t")
+    before = projected_turn_tokens(session, start)
+    session.variables["in_turn_fold_budget_tokens"] = before // 2
+    report = fold_in_turn(session, start)
+    assert report["folded"] and report["changed"] == 6
+    # The two most recent results stay verbatim; the rest are recallable stubs.
+    states = {c["history_index"]: c["state"] for c in candidates(session, floor_override=0)}
+    assert [states[i] for i in sorted(states)] == ["clear"] * 6 + ["active"] * 2
+    assert projected_turn_tokens(session, start) < before // 2
+    # A second pass has nothing left to clear.
+    assert fold_in_turn(session, start)["changed"] == 0
+
+
+def test_in_turn_fold_leaves_a_turn_under_budget_or_disabled_alone(session):
+    from mu.session.context_maintenance import fold_in_turn
+
+    sm = session.session_manager
+    start = _turn(sm, prompt="short task", n_results=6, payload="z\n" * 1000, cid_prefix="s")
+    session.variables["in_turn_fold_budget_tokens"] = 10_000_000
+    assert fold_in_turn(session, start)["folded"] is False
+    session.variables["in_turn_fold_budget_tokens"] = 0
+    assert fold_in_turn(session, start)["folded"] is False
+    assert sm.context_retention == {}
+
+
+def test_in_turn_fold_waits_for_half_a_budget_of_growth_before_folding_again(session):
+    from mu.session.context_maintenance import fold_in_turn, projected_turn_tokens
+
+    sm = session.session_manager
+    session.variables["tool_result_floor"] = 2
+    start = _turn(sm, prompt="long task", n_results=8, payload="y\n" * 1000, cid_prefix="t")
+    session.variables["in_turn_fold_budget_tokens"] = projected_turn_tokens(session, start) // 2
+    assert fold_in_turn(session, start)["folded"]
+    after = projected_turn_tokens(session, start)
+    budget = session.variables["in_turn_fold_budget_tokens"]
+
+    def add_result(i):
+        sm.history.insert(len(sm.history) - 1, {"role": "assistant", "parts": [{
+            "type": "tool_call", "tool_name": "read_file", "tool_args": {"filename": f"n{i}.py"},
+            "tool_call_id": f"n{i}"}]})
+        sm.history.insert(len(sm.history) - 1, {"role": "tool", "parts": [{
+            "type": "tool_result", "tool_name": "read_file", "tool_result": "y\n" * 1000,
+            "tool_call_id": f"n{i}"}]})
+
+    # Small growth past the budget does not refold.
+    add_result(0)
+    grown = projected_turn_tokens(session, start)
+    assert grown > budget or grown <= after + budget // 2
+    if grown <= after + budget // 2:
+        assert fold_in_turn(session, start)["folded"] is False
+    # Growth beyond half a budget folds again.
+    i = 1
+    while projected_turn_tokens(session, start) <= after + budget // 2:
+        add_result(i)
+        i += 1
+    assert fold_in_turn(session, start)["folded"] is True

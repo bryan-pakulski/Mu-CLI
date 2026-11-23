@@ -49,6 +49,7 @@ working. See [system_prompt_architecture.md](system_prompt_architecture.md).
 | `/thinking` | Toggle extended thinking / reasoning where the provider supports it. |
 | `/yolo` | Auto-approve write-side tools (`write_file`, `apply_diff`, `bash`, ...). |
 | `/mode <name>` | Switch agent mode. See [Agent modes](#agent-modes). |
+| `/accent [auto\|<name>]` | Show or set the terminal accent colour (12 choices; `auto` restores the default). Stored in `$MUCLI_HOME/terminal.json`. |
 
 Secret-path access (SSH keys, cloud creds, `.env*`, etc.) is blocked
 independently of `/plan` and `/yolo` by the always-on controls in

@@ -60,6 +60,7 @@ from mu.session.history import HistoryMixin
 # `SessionManager` lives in `mu/session/manager.py`. Re-exported here
 # so `from mu.session.session import SessionManager` keeps working.
 from mu.session.manager import SessionManager  # noqa: E402, F401
+from mu.session.turn_analysis import summarize_turn_calls  # noqa: E402
 
 
 
@@ -1497,6 +1498,8 @@ class Session:
             "wall_seconds": round(wall_seconds, 3),
             "tool_calls": len(tool_calls),
         }
+        turn_stats.update(summarize_turn_calls(getattr(self, "_turn_calls", None) or []))
+        self._turn_calls = []
         history = self.session_manager.history
         if 0 <= start_index < len(history) and history[start_index].get("role") == "user":
             history[start_index]["turn_stats"] = turn_stats

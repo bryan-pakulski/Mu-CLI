@@ -13,12 +13,20 @@ import EventSource from 'react-native-sse';
 import { authHeaders } from './auth';
 
 export const DEFAULT_RECONNECT_DELAY_MS = 2_500;
+/**
+ * react-native-sse keeps everything a connection received in one string and scans it again on
+ * every chunk, so a long busy stream grows memory and CPU without bound (the app froze on long
+ * turns). A stream is reopened after this many characters; the new one resumes from the last
+ * event id, so nothing is lost.
+ */
+export const MAX_STREAM_CHARS = 2_000_000;
 
 export type StreamEvent = { kind: string; [key: string]: unknown };
 
 export interface SSEHandlers {
   onMessage?: (event: StreamEvent) => void;
-  onOpen?: () => void;
+  /** resumed: the connection asked to resume from an earlier event (Last-Event-ID). */
+  onOpen?: (info: { resumed: boolean }) => void;
   onError?: (error: Error) => void;
   onClose?: () => void;
 }
@@ -53,6 +61,10 @@ type Stream = {
   attempt: number;
   timer: ReturnType<typeof setTimeout> | null;
   reconnectDelayMs: number;
+  /** The current connection resumes from lastEventId. */
+  resumed: boolean;
+  /** Characters the current connection has received. */
+  received: number;
 };
 
 const streams = new Map<string, Stream>();
@@ -119,6 +131,25 @@ function each(stream: Stream, fn: (s: Subscriber) => void) {
   Array.from(stream.subscribers).forEach(sub => { try { fn(sub); } catch (err) { console.warn('SSE subscriber failed', err); } });
 }
 
+function deliver(stream: Stream, data: string) {
+  if (!wanted(stream, data)) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    each(stream, sub => sub.handlers.onError?.(new Error(`SSE: malformed JSON payload: ${data.slice(0, 120)}`)));
+    return;
+  }
+  each(stream, sub => {
+    const value = sub.decode ? sub.decode(parsed) : parsed;
+    if (!value || typeof value !== 'object' || typeof (value as { kind?: unknown }).kind !== 'string') {
+      if (!sub.decode) sub.handlers.onError?.(new Error('SSE: event missing string "kind" field'));
+      return;
+    }
+    sub.handlers.onMessage?.(value as StreamEvent);
+  });
+}
+
 function connect(stream: Stream) {
   if (!streams.has(stream.key) || !isForeground()) return;
   clearTimer(stream);
@@ -126,6 +157,8 @@ function connect(stream: Stream) {
   const base = connection().baseUrl as string;
   const headers: Record<string, string> = { Accept: 'text/event-stream', ...authHeaders(base) };
   if (stream.lastEventId) headers['Last-Event-ID'] = stream.lastEventId;
+  stream.resumed = Boolean(stream.lastEventId);
+  stream.received = 0;
   // pollingInterval 0: our foreground-aware loop owns reconnection (no second, hidden loop).
   // timeoutBeforeConnection 0: the library otherwise waits 500ms before every connection.
   const next = new EventSource(streamUrl(base, stream.path, stream.session), { headers, pollingInterval: 0, timeoutBeforeConnection: 0 });
@@ -135,28 +168,15 @@ function connect(stream: Stream) {
     if (stream.source !== next) return;
     stream.attempt = 0;
     stream.open = true;
-    each(stream, sub => sub.handlers.onOpen?.());
+    each(stream, sub => sub.handlers.onOpen?.({ resumed: stream.resumed }));
   });
 
   next.addEventListener('message', event => {
     if (stream.source !== next || !event.data) return;
     if (event.lastEventId) stream.lastEventId = String(event.lastEventId);
-    if (!wanted(stream, event.data)) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(event.data);
-    } catch {
-      each(stream, sub => sub.handlers.onError?.(new Error(`SSE: malformed JSON payload: ${String(event.data).slice(0, 120)}`)));
-      return;
-    }
-    each(stream, sub => {
-      const value = sub.decode ? sub.decode(parsed) : parsed;
-      if (!value || typeof value !== 'object' || typeof (value as { kind?: unknown }).kind !== 'string') {
-        if (!sub.decode) sub.handlers.onError?.(new Error('SSE: event missing string "kind" field'));
-        return;
-      }
-      sub.handlers.onMessage?.(value as StreamEvent);
-    });
+    deliver(stream, String(event.data));
+    stream.received += event.data.length;
+    if (stream.received > MAX_STREAM_CHARS && stream.source === next) connect(stream);
   });
 
   next.addEventListener('error', event => {
@@ -188,13 +208,14 @@ export function subscribeToEvents(handlers: SSEHandlers, options: SSEOptions = {
     stream = {
       key, path, session: session || null, subscribers: new Set(), source: null, open: false, lastEventId: null,
       attempt: 0, timer: null, reconnectDelayMs: Math.max(1_000, options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS),
+      resumed: false, received: 0,
     };
     streams.set(key, stream);
     stream.subscribers.add(subscriber);
     connect(stream);
   } else {
     stream.subscribers.add(subscriber);
-    if (stream.open) handlers.onOpen?.();
+    if (stream.open) handlers.onOpen?.({ resumed: stream.resumed });
   }
   const owner = stream;
   let closed = false;

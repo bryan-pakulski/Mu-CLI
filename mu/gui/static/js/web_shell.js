@@ -284,8 +284,10 @@
                 // A page refresh during a running turn starts with only an empty
                 // busy-trace placeholder. It is safe (and important) to hydrate the
                 // durable transcript beneath that placeholder. Once real live deltas
-                // exist, never replace them mid-turn.
-                if (wasBusy && hasLiveTranscript(slot)) {
+                // exist, never replace them mid-turn, except for a resync: the tab missed
+                // live events, so its steps are already wrong (chat.resyncLive, which also
+                // waits out answer text that is still streaming).
+                if (wasBusy && hasLiveTranscript(slot) && !options.resync) {
                     slot.pendingReload = true;
                     return;
                 }

@@ -43,6 +43,12 @@
         var scenery = localStorage.getItem('mucli-scenery');
         if (window.MU_SCENERY.indexOf(scenery) >= 0) root.setAttribute('data-scenery', scenery);
     } catch (e) { /* storage unavailable: classic */ }
+    // Accent (route_theme.js MuAccent): auto (default: each place's own) | a tokens.json accent.
+    window.MU_ACCENTS = {{ wash_accent_names | tojson }};
+    try {
+        var accent = localStorage.getItem('mucli-accent');
+        if (window.MU_ACCENTS.indexOf(accent) >= 0) root.setAttribute('data-accent', accent);
+    } catch (e) { /* storage unavailable: auto */ }
     // Glass strength for the Wash theme (route_theme.js MuGlass): 0–100, default 60.
     var glass = 60;
     try {

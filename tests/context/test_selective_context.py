@@ -255,11 +255,19 @@ def test_candidates_page_and_reject_stale_fingerprints(session):
     assert candidates(session)[0]["state"] == "active"
 
 
-def test_signed_bundles_can_be_archived_whole_but_not_selectively_cleared(session):
+def test_signed_calls_stay_verbatim_while_their_results_clear(session):
+    # A provider signature covers the signed tool_call message, not the result that answers it:
+    # the result clears to a recallable stub and the signed call replays byte-identical.
     sm = session.session_manager
     sm.history[1]["parts"][0]["thought_signature"] = "provider-signed-call"
     original = deepcopy(sm.history)
-    assert edit_tool_results(session, keys(session)[:1])["changed"] == []
+    assert edit_tool_results(session, keys(session)[:1])["changed"] == keys(session)[:1]
+    messages = projected_messages(session)
+    call = next(p for m in messages for p in m.parts if p.tool_args == {"cursor": 0})
+    assert call.thought_signature == "provider-signed-call"
+    assert "receipt-0" not in str(messages[2].parts[0].tool_result)
+    assert sm.history == original
+    # Archiving the whole bundle into the summary still works.
     outcome = manual_compact(session, through_index=4)
     assert outcome["compacted"] is True
     assert sm.summary_anchor > 2
@@ -283,3 +291,55 @@ def test_uncleared_cached_results_keep_native_media():
     assert build().media_inputs == [media]
     assert build({id(part): {"action": "keep"}}).media_inputs == [media]
     assert build({id(part): {"action": "clear"}}).media_inputs == []
+
+
+def test_clear_to_budget_clears_oldest_first_and_keeps_recent_results(session):
+    from mu.session.context_maintenance import clear_to_budget
+
+    before = projected_tokens(session)
+    report = clear_to_budget(session, before // 2, kind="emergency_clear")
+    assert report["changed"] > 0 and report["after_tokens"] <= before // 2
+    assert session.provider.calls == 0
+    cleared = sorted(e["history_index"] for e in session.session_manager.context_retention.values())
+    # Oldest results go first; the newest (recent floor) stay verbatim.
+    assert cleared == list(range(2, 2 + 2 * len(cleared), 2))
+    messages = projected_messages(session)
+    assert "receipt-11" in str(messages[-1].parts[0].tool_result)
+
+
+def test_overflowing_request_clears_to_low_water_without_touching_the_system_prompt(session):
+    from mu.agent.context_guard import _preflight_context_check
+
+    session.variables["context_token_limit"] = 60_000
+    session.variables["context_emergency_target_pct"] = 50
+    system_prompt = "Keep user instructions intact."
+    messages = projected_messages(session)
+    prompt, out = _preflight_context_check(session, system_prompt, messages, turn_start_index=0)
+    assert prompt == system_prompt  # no summary roll, so the cached prefix survives
+    assert session.provider.calls == 0
+    assert session.session_manager.summary_anchor == 0
+    limit = session._last_effective_limit
+    from mu.agent.context_guard import _estimate_messages_tokens
+    # Cut well below the ceiling, not just under it, so the next calls do not re-trigger.
+    assert _estimate_messages_tokens(out) < limit * 0.6
+    kinds = [entry.get("kind") for entry in getattr(session.session_manager, "_compaction_log", [])]
+    assert "emergency_clear" in kinds
+
+
+def test_failures_stay_verbatim_while_live_and_are_summarized_once_folded(session):
+    from mu.session.context_maintenance import protected_indices
+
+    sm = session.session_manager
+    sm.history[2]["parts"][0]["tool_result"]["ok"] = False   # first call's result failed
+    sm.summary_anchor = 0
+    # Live: the failure and its call stay verbatim.
+    assert {1, 2} <= protected_indices(sm)
+    assert any("receipt-0" in str(p.tool_result) for m in projected_messages(session) for p in m.parts)
+    # Folded into the summary: the failure is summarized, not carried forward verbatim.
+    outcome = manual_compact(session, through_index=4)
+    assert outcome["compacted"] is True and sm.summary_anchor > 2
+    assert session.provider.calls >= 1
+    assert not {1, 2} & protected_indices(sm)
+    assert not any("receipt-0" in str(p.tool_result) for m in projected_messages(session) for p in m.parts)
+    # Pinned messages stay protected wherever they are.
+    assert 0 in protected_indices(sm)

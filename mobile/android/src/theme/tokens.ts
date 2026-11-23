@@ -12,6 +12,7 @@
 
 import { Easing, Platform, type TextStyle, type ViewStyle } from 'react-native';
 import {
+  accents as accentList,
   destination as destinationMap,
   dusk,
   layer as layerPigments,
@@ -72,6 +73,13 @@ export function sceneryNote(name: SceneryName | null): string {
 /** The pigment a scenery pack recolours every destination's accent to. */
 export function sceneryAccent(name: SceneryName): PigmentName {
   return (sceneryMap as Record<string, ScenerySpec>)[name].accent as PigmentName;
+}
+/** Accent picker choices (tokens.json accents); null = Automatic (each destination, or the scenery
+ * pack, keeps its own accent). A choice recolours the accent everywhere, in every palette. */
+export type AccentName = (typeof accentList)[number]['name'];
+export const ACCENTS = accentList.map(a => a.name) as AccentName[];
+export function accentLabel(name: AccentName | null): string {
+  return name ? accentList.find(a => a.name === name)?.label ?? name : 'Automatic';
 }
 export type LayerName = keyof typeof layerPigments;
 
@@ -153,9 +161,19 @@ function syntaxFrom(p: WashPalette): SyntaxColors {
 }
 
 /** Build the semantic colour shape from one generated palette (an alternative palette when given). */
-export function washColors(name: WashThemeName, palette: PaletteName | null = null, scenery: SceneryName | null = null): WashColors {
+function resolvedPalette(name: WashThemeName, palette: PaletteName | null): WashPalette {
   const base = name === 'dusk' ? dusk : paper;
-  const p: WashPalette = palette && palettePalettes[palette] ? { ...base, ...(palettePalettes[palette][name] as WashPalette) } : base;
+  return palette && palettePalettes[palette] ? { ...base, ...(palettePalettes[palette][name] as WashPalette) } : base;
+}
+
+/** An accent choice's tones in a theme and palette (the picker's swatches). */
+export function accentTone(name: WashThemeName, palette: PaletteName | null, accent: AccentName): Tone3 {
+  return tone3(resolvedPalette(name, palette), accent);
+}
+
+export function washColors(name: WashThemeName, palette: PaletteName | null = null, scenery: SceneryName | null = null,
+  accent: AccentName | null = null): WashColors {
+  const p = resolvedPalette(name, palette);
   const pigment = {} as Record<PigmentName, Tone3>;
   PIGMENTS.forEach(n => { pigment[n] = tone3(p, n); });
   return {
@@ -176,7 +194,7 @@ export function washColors(name: WashThemeName, palette: PaletteName | null = nu
     code: p.code,
     terminal: p.terminal,
     shadow: `rgb(${shadowTint[name]})`,
-    accent: tone3(p, 'accent'),
+    accent: tone3(p, accent ?? 'accent'),
     running: tone3(p, 'running'),
     ok: tone3(p, 'ok'),
     attention: tone3(p, 'attention'),
@@ -186,8 +204,9 @@ export function washColors(name: WashThemeName, palette: PaletteName | null = nu
     info: tone3(p, 'info'),
     neutral: tone3(p, 'neutral'),
     pigment,
-    // A scenery pack (Wash only; flat palettes ignore it) recolours every destination to its pigment.
-    destination: Object.fromEntries(DESTINATIONS.map(d => [d, tone3(p, scenery && !palette ? sceneryAccent(scenery) : destinationMap[d].accent)])) as Record<DestinationName, Tone3>,
+    // A chosen accent recolours every destination; otherwise a scenery pack (Wash only; flat
+    // palettes ignore it) recolours them to its pigment.
+    destination: Object.fromEntries(DESTINATIONS.map(d => [d, tone3(p, accent ?? (scenery && !palette ? sceneryAccent(scenery) : destinationMap[d].accent))])) as Record<DestinationName, Tone3>,
     mode: mapRecord(modePigments as Record<ModeName, string>, p),
     layer: mapRecord(layerPigments as Record<LayerName, string>, p),
     series: seriesPigments.map(n => tone3(p, n)),
@@ -442,9 +461,10 @@ export const paperTheme: Theme = { colors: paperColors, spacing, typography, fon
 export const duskTheme: Theme = { colors: duskColors, spacing, typography, fontSizes, fontWeights, radii, motion };
 
 /** A theme for any light/dark side and palette. */
-export function themeFor(name: WashThemeName, palette: PaletteName | null = null, scenery: SceneryName | null = null): Theme {
-  if (!palette && !scenery) return name === 'dusk' ? duskTheme : paperTheme;
-  return { colors: washColors(name, palette, palette ? null : scenery), spacing, typography, fontSizes, fontWeights, radii, motion };
+export function themeFor(name: WashThemeName, palette: PaletteName | null = null, scenery: SceneryName | null = null,
+  accent: AccentName | null = null): Theme {
+  if (!palette && !scenery && !accent) return name === 'dusk' ? duskTheme : paperTheme;
+  return { colors: washColors(name, palette, palette ? null : scenery, accent), spacing, typography, fontSizes, fontWeights, radii, motion };
 }
 
 /** Platform default UI family when the bundled fonts have not loaded. */

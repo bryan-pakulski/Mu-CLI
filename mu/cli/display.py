@@ -107,6 +107,7 @@ _HELP_GROUPS = [
             ("/mode <name>", "", "Switch agent mode (default|debug|feature|research|loop|security|teacher)"),
             ("/plan [on|off|toggle]", "", "Toggle plan mode (read-only enforcement)"),
             ("/yolo", "", "Toggle YOLO mode (auto-approve writes)"),
+            ("/accent [auto|<name>]", "", "Accent colour for the terminal (12 choices)"),
             ("/agentic", "", "Toggle tool-calling mode"),
             ("/thinking", "", "Toggle extended thinking / reasoning"),
             ("/verbose [on|off|toggle]", "", "Toggle verbose rendering (tool dumps, token lines, etc.)"),

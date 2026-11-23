@@ -44,24 +44,36 @@ def result_failed(part: dict) -> bool:
     return str(raw or "").lstrip().lower().startswith(("error", "failed", "denied"))
 
 
-def protected_indices(sm, *, include_signatures=False) -> set[int]:
+def protected_indices(sm, *, include_signatures=False, include_failures=True) -> set[int]:
     """Keep pinned evidence, failures, and their call bundles together.
 
-    Signed bundles may be archived whole, but never edited individually.
+    Pinned messages and kept results are protected everywhere. Failed results (and
+    their call bundles) are protected only in the live part of history, at or after
+    the summary anchor: once folded into the summary they are summarized like any
+    other message and stay recallable, instead of riding along verbatim forever.
+    ``include_failures=False`` drops failure protection entirely (the summarizer
+    uses it so failures it folds are summarized, not lost).
+
+    With ``include_signatures``, messages carrying a provider signature are kept
+    verbatim too; the tool results answering them stay clearable.
     """
     protected = set(getattr(sm, "protected_indices", set()))
     retention = retention_for_parts(sm)
-    signed_bundle = False
+    live_from = int(getattr(sm, "summary_anchor", 0) or 0)
+    # A provider signature (extended thinking) covers the message that carries it: its
+    # thinking and tool_call parts must replay byte-identical. The tool results that answer
+    # a signed call are ordinary user-side content and stay clearable; protecting them made
+    # every result in a thinking session unclearable, so only the summarizer could shrink it.
+    signed = set()
     for index, message in enumerate(sm.history):
         parts = message.get("parts", [])
-        if message.get("role") in {"user", "assistant"}:
-            signed_bundle = any(part.get("thought_signature") for part in parts)
-        if include_signatures and (signed_bundle or any(part.get("thought_signature") for part in parts)):
-            protected.add(index)
+        if include_signatures and any(part.get("thought_signature") for part in parts):
+            signed.add(index)
         for part in parts:
             if part.get("type") != "tool_result":
                 continue
-            if result_failed(part) or retention.get(id(part), {}).get("action") == "keep":
+            failed = include_failures and index >= live_from and result_failed(part)
+            if failed or retention.get(id(part), {}).get("action") == "keep":
                 protected.add(index)
                 # All parallel calls in this assistant message must survive.
                 for previous in range(index - 1, -1, -1):
@@ -83,7 +95,8 @@ def protected_indices(sm, *, include_signatures=False) -> set[int]:
                 bundle = [index]
         elif bundle:
             bundle.append(index)
-    return protected
+    # Added after the bundle pass so a signature never widens to the bundle's results.
+    return protected | signed
 
 
 def projected_messages(session):
@@ -512,6 +525,88 @@ def edit_tool_results(session, result_ids, *, action="clear", checkpoint=None,
             tokens_basis="projected", cleared=len(changed),
         )
     return result
+
+
+def clear_to_budget(session, budget_tokens: int, *, kind: str, since_index: int = 0) -> dict:
+    """Clear completed tool results, oldest first, until the projected history fits.
+
+    Summarizer-free and recall-safe (``edit_tool_results``). ``since_index`` limits the
+    clear to results at or after that history index. Recent, protected, failed and
+    pinned results are never touched. Returns ``{changed, before_tokens, after_tokens}``.
+    """
+    sm = session.session_manager
+    report = {"changed": 0, "before_tokens": 0, "after_tokens": 0}
+    if getattr(getattr(sm, "tool_result_cache", None), "_store", None) is None:
+        return report
+    before = projected_tokens(session)
+    report["before_tokens"] = report["after_tokens"] = before
+    if before <= budget_tokens:
+        return report
+    selected = [
+        item["result_id"]
+        for item in sorted(candidates(session), key=lambda it: it["history_index"])
+        if item["history_index"] >= since_index and not item["blocked_reason"] and item["state"] != "clear"
+    ]
+    for offset in range(0, len(selected), 8):
+        try:
+            sm._pending_shrink_kind = kind
+            part = edit_tool_results(session, selected[offset:offset + 8])
+        finally:
+            sm._pending_shrink_kind = None
+        report["changed"] += len(part.get("changed", []))
+        report["after_tokens"] = int(part.get("after_tokens", report["after_tokens"]))
+        if report["after_tokens"] <= budget_tokens:
+            break
+    return report
+
+
+def fold_in_turn(session, turn_start_index: int) -> dict:
+    """Mid-turn fold: once the running turn's projected size passes
+    ``in_turn_fold_budget_tokens``, clear every clearable result of the turn at once.
+
+    The recent tool-result floor stays verbatim and cleared results remain recallable.
+    Clearing everything eligible in one go (rather than just the overshoot) means the
+    prompt prefix changes once per budget's worth of growth, not every call.
+    Ledger kind ``in_turn_fold``. Returns ``{folded, changed, turn_tokens, budget}``.
+    """
+    variables = getattr(session, "variables", None) or {}
+    report = {"folded": False, "changed": 0, "turn_tokens": 0, "budget": 0}
+    try:
+        budget = int(variables.get("in_turn_fold_budget_tokens", 40000) or 0)
+    except (TypeError, ValueError):
+        budget = 40000
+    report["budget"] = budget
+    if budget <= 0:
+        return report
+    sm = getattr(session, "session_manager", None)
+    if sm is None or getattr(getattr(sm, "tool_result_cache", None), "_store", None) is None:
+        return report
+    start = max(0, min(int(turn_start_index or 0), len(sm.history)))
+    report["turn_tokens"] = projected_turn_tokens(session, start)
+    # Hysteresis: after a fold, what cannot be cleared (calls, text, the recent floor) can sit
+    # near the budget. Fold again only after another half-budget of growth, so the prompt
+    # prefix changes once per batch of work instead of on every call.
+    mark = getattr(sm, "_in_turn_fold_mark", None) or {}
+    threshold = budget
+    if mark.get("start") == start:
+        threshold = max(budget, int(mark.get("tokens", 0)) + budget // 2)
+    if report["turn_tokens"] <= threshold:
+        return report
+    selected = [
+        item["result_id"]
+        for item in sorted(candidates(session), key=lambda it: it["history_index"])
+        if item["history_index"] >= start and not item["blocked_reason"] and item["state"] != "clear"
+    ]
+    for offset in range(0, len(selected), 100):
+        try:
+            sm._pending_shrink_kind = "in_turn_fold"
+            part = edit_tool_results(session, selected[offset:offset + 100])
+        finally:
+            sm._pending_shrink_kind = None
+        report["changed"] += len(part.get("changed", []))
+    report["folded"] = report["changed"] > 0
+    sm._in_turn_fold_mark = {"start": start, "tokens": projected_turn_tokens(session, start)}
+    return report
 
 
 def recall_cleared_result(sm, cache_key):

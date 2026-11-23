@@ -23,7 +23,7 @@ class MockSource {
 jest.mock('react-native-sse', () => ({ __esModule: true, default: function Source(url: string, options: { headers: Record<string, string> }) { return new MockSource(url, options); } }));
 
 import { saveToken, resetAuthCache } from '../../src/api/auth';
-import { liveStreamCount, reconnectAllStreams, streamUrl, subscribeToEvents, subscribeToKind } from '../../src/api/sse';
+import { MAX_STREAM_CHARS, liveStreamCount, reconnectAllStreams, streamUrl, subscribeToEvents, subscribeToKind } from '../../src/api/sse';
 import { useConnectionStore } from '../../src/store/connection';
 
 const BASE = 'http://192.168.1.20:30311';
@@ -146,3 +146,32 @@ it('still resumes from the last event it skipped', () => {
   sub.close();
 });
 
+
+it('tells subscribers whether a connection resumed from an earlier event', () => {
+  const onOpen = jest.fn();
+  const sub = subscribeToEvents({ onOpen }, { sessionName: null });
+  mockSources[0].emit('open');
+  expect(onOpen).toHaveBeenLastCalledWith({ resumed: false });
+  mockSources[0].emit('message', { data: JSON.stringify({ kind: 'tool_call' }), lastEventId: '5' });
+  mockSources[0].emit('error', { message: 'dropped' });
+  jest.advanceTimersByTime(3_000);
+  mockSources[1].emit('open');
+  expect(onOpen).toHaveBeenLastCalledWith({ resumed: true });
+  sub.close();
+});
+
+it('reopens a long stream before it grows without bound, resuming from its last event', () => {
+  const onMessage = jest.fn();
+  const sub = subscribeToEvents({ onMessage }, { sessionName: null });
+  mockSources[0].emit('open');
+  const big = JSON.stringify({ kind: 'assistant_delta', text: 'x'.repeat(MAX_STREAM_CHARS / 2) });
+  mockSources[0].emit('message', { data: big, lastEventId: '10' });
+  expect(mockSources).toHaveLength(1);
+  mockSources[0].emit('message', { data: big, lastEventId: '11' });
+  // Both events were delivered, and the connection was replaced at once.
+  expect(onMessage).toHaveBeenCalledTimes(2);
+  expect(mockSources).toHaveLength(2);
+  expect(mockSources[0].closed).toBe(true);
+  expect(mockSources[1].options.headers['Last-Event-ID']).toBe('11');
+  sub.close();
+});

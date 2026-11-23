@@ -13,7 +13,7 @@ import { useNavigation } from '@react-navigation/native';
 import { devicesApi, type PairedDevice } from '../api/devices';
 import { useConnectionStore } from '../store/connection';
 import { TEXT_SCALE_RANGE, useTheme, type ThemePreference } from '../theme/ThemeContext';
-import { PALETTES, SCENERY, paletteLabel, paletteNote, radii, sceneryAccent, sceneryLabel, sceneryNote, spacing, washColors, type PaletteName, type SceneryName } from '../theme/tokens';
+import { ACCENTS, PALETTES, SCENERY, accentLabel, accentTone, paletteLabel, paletteNote, radii, sceneryAccent, sceneryLabel, sceneryNote, spacing, washColors, type AccentName, type PaletteName, type SceneryName } from '../theme/tokens';
 import { PageHeader, Pressable, Row, Rows, Segmented, Slider, SwitchRow, Text } from '../ui';
 import { washArt } from '../ui/WashBackground';
 
@@ -26,7 +26,7 @@ for (let v = TEXT_SCALE_RANGE.min; v <= TEXT_SCALE_RANGE.max; v += TEXT_SCALE_RA
 
 export function SettingsScreen() {
   const navigation = useNavigation<any>();
-  const { colors, preference, setPreference, reduceDecoration, setReduceDecoration, palette, setPalette, sceneryChoice, setScenery, glass, setGlass, textScale, setTextScale } = useTheme();
+  const { colors, preference, setPreference, reduceDecoration, setReduceDecoration, palette, setPalette, sceneryChoice, setScenery, accentChoice, setAccent, glass, setGlass, textScale, setTextScale } = useTheme();
   const { baseUrl, isConnected, pairingRequired } = useConnectionStore();
   const [me, setMe] = useState<PairedDevice | null>(null);
   const server = baseUrl.replace(/^https?:\/\//, '');
@@ -77,6 +77,15 @@ export function SettingsScreen() {
                 { value: 'dusk', label: 'Dark', testID: 'theme-dusk' },
               ]}
             />
+          </View>
+          <View style={styles.setting} testID="accent-setting">
+            <Text variant="label">Accent</Text>
+            <Text variant="caption" tone="ink3">The colour of links, selection and primary actions. Automatic gives each place its own.</Text>
+            <View style={styles.accents} accessibilityRole="radiogroup" accessibilityLabel="Accent">
+              {([null, ...ACCENTS] as Array<AccentName | null>).map(choice => (
+                <AccentChip key={choice ?? 'auto'} name={choice} selected={accentChoice === choice} onPress={() => setAccent(choice)} />
+              ))}
+            </View>
           </View>
           {palette == null ? (
             <View style={styles.setting} testID="glass-setting">
@@ -181,6 +190,22 @@ function SceneryCard({ name, selected, onPress }: { name: SceneryName | null; se
   );
 }
 
+/** An accent choice: its swatch in the current theme and its name (Automatic shows an empty ring). */
+function AccentChip({ name, selected, onPress }: { name: AccentName | null; selected: boolean; onPress: () => void }) {
+  const { colors, name: themeName, palette } = useTheme();
+  const label = accentLabel(name);
+  return (
+    <Pressable onPress={onPress} scale={false} accessibilityRole="radio" accessibilityLabel={`${label} accent`}
+      accessibilityState={{ selected, checked: selected }} testID={`accent-${name ?? 'auto'}`}
+      style={[styles.accentChip, { borderColor: selected ? colors.ink : colors.hairline, borderWidth: selected ? 2 : 1, backgroundColor: colors.surface }]}>
+      <View importantForAccessibility="no-hide-descendants" style={[styles.accentDot, name
+        ? { backgroundColor: accentTone(themeName, palette, name).pigment }
+        : { borderWidth: 2, borderColor: colors.hairlineStrong, backgroundColor: colors.sunken }]} />
+      <Text variant="label" numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   thumb: { padding: 0, overflow: 'hidden' },
   sceneryLabel: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
@@ -190,6 +215,10 @@ const styles = StyleSheet.create({
   sectionHead: { gap: spacing.xs },
   setting: { gap: spacing.xs },
   themes: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  accents: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  accentChip: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, width: '30%', minWidth: 100, flexGrow: 1,
+    minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radii.md },
+  accentDot: { width: 18, height: 18, borderRadius: 9 },
   card: { width: '31%', minWidth: 100, flexGrow: 1, borderRadius: radii.md, padding: spacing.sm, gap: spacing.xs },
   sides: { flexDirection: 'row', gap: spacing.xs },
   side: { flex: 1, height: 52, borderRadius: radii.sm, borderWidth: 1, padding: spacing.xs, gap: 3 },

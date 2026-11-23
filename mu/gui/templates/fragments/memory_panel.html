@@ -354,6 +354,18 @@
                 </div>
             </section>
 
+            {#- Per turn: the model that ran, how full the context got, and the cost (turn_analysis.js). -#}
+            <section class="turn-analysis" aria-labelledby="turn-analysis-title">
+                <div class="turn-analysis__head">
+                    <strong id="turn-analysis-title">Turns</strong>
+                    <span class="muted">model, peak context use and cost for each turn</span>
+                </div>
+                <p class="muted" x-show="$store.memory.turns.loading && !$store.memory.turns.data">Loading turns…</p>
+                <p class="turn-analysis__error" x-show="$store.memory.turns.error" x-text="$store.memory.turns.error"></p>
+                <div class="turn-chart" data-turn-chart
+                     x-effect="$store.memory.tab === 'context' && window.MuTurnChart && window.MuTurnChart.render($el, $store.memory.turns.data)"></div>
+            </section>
+
             <div class="memory-controls context-view-controls">
                 <div class="memory-view-toggle w-segmented" role="group" aria-label="Context visualization">
                     <button type="button" class="w-segmented__option" :class="{ active: $store.memory.view === 'timeline' }"

@@ -674,7 +674,9 @@ class HistoryMixin:
         # This preserves important context (initial user request, key
         # decisions) through compaction without losing recent history.
         from .context_maintenance import protected_indices
-        protected = protected_indices(self)
+        # Failures in the rolled range are summarized: past the new anchor they are no
+        # longer protected, so excluding them here would drop them without a summary.
+        protected = protected_indices(self, include_failures=False)
         entries_to_summarize = [
             msg
             for idx, msg in enumerate(self.history[self.summary_anchor : end])

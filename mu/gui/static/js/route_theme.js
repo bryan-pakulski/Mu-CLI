@@ -292,6 +292,52 @@
     else apply(null, { silent: true });
 })();
 
+// Accent — Settings → Appearance → Accent.
+// Preference (localStorage `mucli-accent`): "auto" (the default: each destination, or the scenery
+// pack, keeps its own accent) or a tokens.json accent, which recolours the accent everywhere, in
+// every theme and palette. Applied as html[data-accent] (removed for auto; the pre-paint bootstrap
+// does the same); tokens.css does the rest. Names come from the bootstrap (window.MU_ACCENTS) or
+// wash_tokens.js. Controls: any [data-accent-choice="<name>"] button (aria-pressed kept in sync).
+(function () {
+    'use strict';
+    var KEY = 'mucli-accent';
+    function names() {
+        if (Array.isArray(window.MU_ACCENTS)) return window.MU_ACCENTS;
+        return window.WASH && Array.isArray(window.WASH.accents) ? window.WASH.accents.map(function (a) { return a.name; }) : [];
+    }
+    function normalize(value) { return names().indexOf(String(value || '')) >= 0 ? String(value) : 'auto'; }
+    function preference() {
+        try { return normalize(localStorage.getItem(KEY)); } catch (_) { return 'auto'; }
+    }
+    function syncControls(name) {
+        document.querySelectorAll('[data-accent-choice]').forEach(function (button) {
+            button.setAttribute('aria-pressed', button.getAttribute('data-accent-choice') === name ? 'true' : 'false');
+        });
+    }
+    function apply(pref, opts) {
+        var name = normalize(pref || preference());
+        var root = document.documentElement;
+        if (name === 'auto') root.removeAttribute('data-accent');
+        else root.setAttribute('data-accent', name);
+        syncControls(name);
+        if (!(opts && opts.silent)) window.dispatchEvent(new CustomEvent('mucli-accent-change', { detail: { accent: name } }));
+        return name;
+    }
+    function set(value) {
+        var name = normalize(value);
+        try { localStorage.setItem(KEY, name); } catch (_) { /* private mode */ }
+        return apply(name);
+    }
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest && event.target.closest('[data-accent-choice]');
+        if (button && !button.disabled) set(button.getAttribute('data-accent-choice'));
+    });
+    window.addEventListener('storage', function (event) { if (event.key === KEY) apply(event.newValue, { silent: true }); });
+    window.MuAccent = { KEY: KEY, names: names, preference: preference, current: function () { return normalize(document.documentElement.getAttribute('data-accent')); }, set: set, apply: apply };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { apply(null, { silent: true }); });
+    else apply(null, { silent: true });
+})();
+
 // Glass (Mu revision 2; Wash theme only) — Settings → Appearance → Glass.
 // Preference (localStorage `mucli-glass`): 0–100, default 60. Applied as the CSS
 // variable --mu-glass (0–1) and html[data-glass] when above 0 (the pre-paint

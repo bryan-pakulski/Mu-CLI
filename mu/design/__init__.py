@@ -50,6 +50,26 @@ def scenery() -> Dict[str, Any]:
     return {k: v for k, v in load_tokens().get("scenery", {}).items() if not k.startswith("_")}
 
 
+def accent_hues() -> Dict[str, Any]:
+    """Accent-only hues (tokens.json accents.hues): name → {paper, dusk} → {wash, pigment, ink}."""
+    return dict(load_tokens().get("accents", {}).get("hues", {}))
+
+
+def accent_choices() -> list:
+    """Accent picker rows in hue order: name, label and the Paper / Dusk pigment."""
+    return [
+        {"name": row["name"], "label": row["label"],
+         "paper": pigment("paper", row["name"], "pigment"), "dusk": pigment("dusk", row["name"], "pigment")}
+        for row in load_tokens().get("accents", {}).get("choices", [])
+    ]
+
+
+def normalize_accent(name: Optional[str]) -> Optional[str]:
+    """A known accent choice, or None (Automatic)."""
+    value = str(name or "").strip().lower()
+    return value if any(row["name"] == value for row in load_tokens().get("accents", {}).get("choices", [])) else None
+
+
 def scenery_choices() -> list:
     """Scenery picker rows: name, label, note, the accent pigment per mode, and the Paper/Dusk
     thumbnails (the pack's own scene; classic shows dawn, its default destination scene)."""
@@ -109,7 +129,11 @@ def theme_colors(theme: str) -> Dict[str, str]:
 
 
 def pigment(theme: str, name: str, step: str = "ink") -> str:
-    return load_tokens()["themes"][normalize_theme(theme)]["pigment"][name][step]
+    theme = normalize_theme(theme)
+    pigments = load_tokens()["themes"][theme]["pigment"]
+    if name in pigments:
+        return pigments[name][step]
+    return accent_hues()[name][theme][step]
 
 
 def semantic_pigment(semantic: str) -> Optional[str]:

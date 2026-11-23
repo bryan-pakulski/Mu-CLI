@@ -676,7 +676,7 @@ def _summarize_result(result: Any) -> Dict[str, Any]:
 
 
 @events_router.get("/api/events")
-async def stream_events(request: Request, session: str | None = None):
+async def stream_events(request: Request, session: str | None = None, last_event_id: str | None = None):
     """SSE event stream.
 
     With ?session=NAME the stream is server-side filtered to that
@@ -692,7 +692,9 @@ async def stream_events(request: Request, session: str | None = None):
     """
     bus = request.app.state.bus
     last_id = None
-    raw_last = request.headers.get("last-event-id")
+    # Browsers can't set headers on EventSource, so a client that reopens the
+    # stream itself passes its cursor as ?last_event_id=; the header wins.
+    raw_last = request.headers.get("last-event-id") or last_event_id
     if raw_last:
         try:
             last_id = int(raw_last)
@@ -729,10 +731,13 @@ async def stream_events(request: Request, session: str | None = None):
                 n for n, evt in request.app.state.session_busy.items()
                 if evt.is_set()
             ]
-            yield {"event": "message", "data": json.dumps({
-                "kind": "hello",
-                "busy": busy_names,
-            })}
+            hello = {"kind": "hello", "busy": busy_names}
+            # A resume that could not replay every missed event says so: the
+            # client then reloads the running turn from history.
+            resume = bus.resume_status(queue)
+            if resume is not None:
+                hello["resume"] = resume
+            yield {"event": "message", "data": json.dumps(hello)}
             for pending in request.app.state.prompts.pending():
                 if session and pending.get("session_name") not in (None, session):
                     continue
@@ -751,6 +756,9 @@ async def stream_events(request: Request, session: str | None = None):
             while True:
                 if await request.is_disconnected() or not still_paired(request):
                     break
+                if bus.take_lost(queue):
+                    # Events for this client were dropped: tell it to reload.
+                    yield {"event": "message", "data": json.dumps({"kind": "resync"})}
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=15.0)
                 except asyncio.TimeoutError:

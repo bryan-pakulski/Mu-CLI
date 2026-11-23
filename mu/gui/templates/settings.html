@@ -61,6 +61,21 @@
                 {%- endfor %}
             </div>
         </div>
+        {#- Accent: Automatic keeps each place's own colour (or the scenery pack's); a choice from
+            tokens.json accents (mu.design.accent_choices()) recolours the accent everywhere. -#}
+        <div class="w-setting w-setting--stack">
+            <span class="w-setting__label" id="set-accent">Accent<span class="w-setting__help">The colour of links, selection and primary actions. Automatic gives each place its own.</span></span>
+            <div class="w-accents" role="group" aria-labelledby="set-accent">
+                <button type="button" class="w-accent" data-accent-choice="auto" aria-pressed="false">
+                    <i class="w-accent__dot w-accent__dot--auto" aria-hidden="true"></i><span class="w-accent__label">Automatic</span>
+                </button>
+                {%- for a in wash_accent_choices() %}
+                <button type="button" class="w-accent" data-accent-choice="{{ a.name }}" aria-pressed="false">
+                    <i class="w-accent__dot" aria-hidden="true" style="--ac-dot: {{ a.paper }}; --ac-dot-dusk: {{ a.dusk }};"></i><span class="w-accent__label">{{ a.label }}</span>
+                </button>
+                {%- endfor %}
+            </div>
+        </div>
         <div class="w-setting">
             <label class="w-setting__label" for="set-theme">Light or dark<span class="w-setting__help">System follows your operating system. Every theme has both.</span></label>
             <span class="w-select"><select id="set-theme" class="w-select__control" data-theme-select>

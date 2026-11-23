@@ -73,6 +73,12 @@ def role_pigment(role: str) -> Optional[str]:
         return series(int(role[7:]))
     if role.startswith("pigment."):
         return role[8:]
+    if role == "accent":
+        from .accent import current
+
+        chosen = current()
+        if chosen:
+            return chosen
     if role in SEMANTICS:
         return load_tokens()["semantic"][role]
     return None
@@ -104,6 +110,9 @@ def role_ansi16(role: str) -> Optional[str]:
         return None
     if role in ("ink-3", "neutral", "hairline", "hairline-strong", "control-border"):
         return table.get("muted", "bright_black")
+    if role == "accent":
+        # A chosen accent maps to its pigment's ANSI colour where tokens.json has one.
+        return pigment_ansi16().get(role_pigment(role) or "", table.get("accent"))
     if role in table:
         return table[role]
     name = role_pigment(role)

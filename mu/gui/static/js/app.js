@@ -1875,6 +1875,21 @@ document.addEventListener("alpine:init", () => {
                 console.error("interrupt", e);
             }
         },
+        // Reload a session's history now, even while its turn runs: this tab missed live
+        // events (dropped stream, partial replay), and waiting for the turn to end would leave
+        // the working steps stale. Answer text still streaming isn't saved yet, so that reload
+        // waits for the answer to end (assistant_end).
+        async resyncLive(name) {
+            const target = name || this.currentName;
+            const slot = this._slot(target);
+            if (!slot.busy) return this.loadHistory(target);
+            if (this._hasStreamingAssistant(slot)) {
+                slot.resyncAfterStream = true;
+                return;
+            }
+            await this.loadHistory(target, { force: true, resync: true });
+            if (slot.busy) this._ensureBusyTrace(slot);
+        },
         async loadHistory(name, { force = false } = {}) {
             const target = name || this.currentName;
             // Resolve the slot for the busy check. _slot() creating it is
@@ -4067,6 +4082,8 @@ ${problem.text}`, "error", 16000);
         _timelineObserver: null,
         _renderPending: false,
         timeline: { points: [], summary: {}, selectedId: null },
+        // Per-turn model / context / cost analysis (GET /api/memory/turns; turn_analysis.js).
+        turns: { data: null, loading: false, error: "" },
         timelineHover: { visible: false, x: 0, y: 0, point: null, layer: null },
         cellHover: { visible: false, x: 0, y: 0, row: 0, col: 0, index: 0, cellCount: 0, layer: "", hue: 0, heat: 0, changeCount: 0, tokens: 0, max: 0, chars: 0, content: "", loading: false },
         _hoverTimer: null,
@@ -4312,6 +4329,23 @@ ${problem.text}`, "error", 16000);
                 this.loaded = true;
                 this._scheduleRender();
             } catch (e) { console.error("memory.load", e); }
+            this.loadTurns();
+        },
+
+        async loadTurns() {
+            const session = this._sessionParam();
+            this.turns.loading = true;
+            try {
+                const response = await fetch("/api/memory/turns?limit=200" + (session ? "&" + session : ""));
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || "turn analysis unavailable");
+                this.turns.data = data;
+                this.turns.error = "";
+            } catch (e) {
+                this.turns.error = String(e.message || e);
+            } finally {
+                this.turns.loading = false;
+            }
         },
 
         // Switch render mode without a re-fetch — same int grid, different
@@ -6302,6 +6336,11 @@ function historySignature(data) {
 
 function bootSSE() {
     let hasConnectedBefore = false;
+    // The last event id this tab received and the session its stream filters on. A reconnect
+    // to the same session resumes from it (?last_event_id=): the server replays what was
+    // missed, or its hello says the replay was partial.
+    let lastEventId = null;
+    let streamSession;
     let source = null;
     let reconnectTimer = null;
     let pingTimer = null;
@@ -6385,7 +6424,13 @@ function bootSSE() {
         // filter server-side — the tab no longer parses/routes every other
         // session's events (at scale, background loops would tax every tab).
         const focused = Alpine.store("chat").currentName;
-        source = new EventSource("/api/events" + (focused ? ("?session=" + encodeURIComponent(focused)) : ""));
+        if (focused !== streamSession) { lastEventId = null; streamSession = focused; }
+        const cursor = hasConnectedBefore ? lastEventId : null;
+        const params = new URLSearchParams();
+        if (focused) params.set("session", focused);
+        if (cursor) params.set("last_event_id", cursor);
+        const query = params.toString();
+        source = new EventSource("/api/events" + (query ? "?" + query : ""));
         source.onopen = () => {
             const chat = Alpine.store("chat");
             chat.connected = true;
@@ -6414,7 +6459,9 @@ function bootSSE() {
                 const slot = chat._slot(chat.currentName);
                 if (!slot.historyLoading) chat.loadHistory();
             } else if (hasConnectedBefore) {
-                chat.loadHistory();
+                // Resumed with a cursor: the replay fills the gap, and hello says if it can't.
+                // Without one, reload now, even mid-turn.
+                if (!cursor) chat.resyncLive(chat.currentName);
                 Alpine.store("sessions").load();
                 refreshActivePanel();
             }
@@ -6424,10 +6471,19 @@ function bootSSE() {
             // Any message means the connection is alive — push the
             // watchdog out, even before we try to parse the payload.
             bumpWatchdog();
+            if (ev.lastEventId) lastEventId = ev.lastEventId;
             let data;
             try { data = JSON.parse(ev.data); } catch { return; }
             if (data && data.kind === "hello") {
-                Alpine.store("chat").syncServerBusy(data.busy);
+                const chat = Alpine.store("chat");
+                chat.syncServerBusy(data.busy);
+                // The server could not replay every missed event: reload from history.
+                if (data.resume === "partial") chat.resyncLive(chat.currentName);
+                return;
+            }
+            // Events for this tab were dropped on the server (slow stream): reload from history.
+            if (data && data.kind === "resync") {
+                Alpine.store("chat").resyncLive(Alpine.store("chat").currentName);
                 return;
             }
             // Orchestration wants the operator: refresh the sidebar badge (wash_shell.js).
@@ -6612,6 +6668,10 @@ function routeEvent(ev) {
             break;
         case "assistant_end":
             chat.endAssistant(ev.turn_id, name);
+            if (slot.resyncAfterStream) {
+                slot.resyncAfterStream = false;
+                chat.resyncLive(name);
+            }
             // Keep busy=true until turn_complete (more tool calls may follow).
             break;
         case "tool_call": chat.addToolCall(ev.tool_name, ev.tool_args, name); break;

@@ -435,6 +435,14 @@ VARIABLE_SCHEMA = {
         "type": int,
         "default": 6000,
     },
+    "in_turn_fold_budget_tokens": {
+        # While a turn runs, once its projected size passes this many tokens, every
+        # completed tool result of the turn except the recent floor is cleared to a
+        # recallable stub (ledger kind in_turn_fold). Long tool-heavy turns otherwise
+        # grow until the emergency pre-flight trims them. 0 disables.
+        "type": int,
+        "default": 40000,
+    },
     "tool_call_arg_stub_threshold_chars": {
         # context_packaging_v2 P2: once a tool_call has been answered by a
         # tool_result, string arguments longer than this many chars
@@ -552,6 +560,15 @@ VARIABLE_SCHEMA = {
         # re-orient nudge is injected. 0 disables. See loop_detection.
         "type": int,
         "default": 4,
+    },
+    "context_emergency_target_pct": {
+        # When the assembled request would overflow, the pre-flight check shrinks it to this
+        # share of the usable prompt budget, not just under it. One large cut keeps the prompt
+        # prefix stable (and cached) for many calls; trimming only the overshoot fired every
+        # call and rewrote the summary each time. Old tool results are cleared first (no
+        # summary call); the summarizer runs only if that is not enough.
+        "type": int,
+        "default": 60,
     },
     "emergency_keep_recent": {
         # Trailing messages kept verbatim by EMERGENCY compaction

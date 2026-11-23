@@ -170,6 +170,34 @@ On each surface:
 
 Limits: attachments can't join a running turn, and at most 20 messages can wait at once. A message can be cancelled until it is delivered (`DELETE /api/chat/interim/{id}`).
 
+## Keeping long turns small
+
+Long tool-heavy turns are kept small without summarizing, so the prompt cache keeps matching:
+
+- **In-turn fold** — once the running turn passes `in_turn_fold_budget_tokens` (default 40000), its older tool results become short stubs. The last few stay in full. It folds again only after another half-budget of growth.
+- **Emergency clear** — if a request would still overflow, old tool results are cleared down to `context_emergency_target_pct` (default 60%) of the prompt budget. The summarizer runs only if clearing isn't enough.
+- **Bash output** — capped at 8,000 characters by default; the rest is stored.
+
+Cleared results are never lost: `recall(<cache_key>)` returns the full text. Tool calls carrying a thinking signature stay verbatim; the results that answer them can be cleared.
+
+Failed tool results, and the other calls in the same batch, stay verbatim only while they're in the live part of the conversation. Once folded into the summary they're summarized like everything else. Messages you pin stay verbatim everywhere.
+
+## Turn analysis
+
+The context map's **Turns** section (web: Context map tab; Android: Memory → Context) charts every finished turn:
+
+- **Peak context** — the turn's fullest request, as % of the context window.
+- **Cost** — the turn's estimated cost.
+- Both bars are coloured by the turn's main model (the model with the most calls).
+
+Under the chart:
+
+- **Insights** — which model costs the most per turn, how cost tracks context use, the costliest turn, turns near the window limit, and model switches.
+- **Legend** — totals per model.
+- **All turns** — a table with every turn.
+
+Each provider call records its model, tokens, cost and context size. The turn's `turn_stats` keeps `model`, `models` and `context`. Turns saved before this was recorded show cost only, and their context is shown as missing, not zero. The data is served by `GET /api/memory/turns` (`mu/session/turn_analysis.py`).
+
 ## Session capability types
 
 A session's capability type is independent of its strategy mode:

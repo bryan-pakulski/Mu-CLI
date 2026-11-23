@@ -137,7 +137,7 @@ def bash_command(
     *,
     cwd: str | None = None,
     timeout_seconds: int = 120,
-    max_output_chars: int = 12000,
+    max_output_chars: int = 8000,
     session_type: str = "workspace",
     session=None,
 ) -> str:
@@ -176,7 +176,7 @@ def bash_command(
         return f"Error: Access denied or path ignored. '{workdir}'"
 
     timeout_seconds = max(1, int(timeout_seconds or 120))
-    max_output_chars = max(512, int(max_output_chars or 12000))
+    max_output_chars = max(512, int(max_output_chars or 8000))
 
     try:
         process = run_noninteractive_shell(
@@ -267,9 +267,9 @@ def bash_command(
             "max_output_chars": {
                 "type": "integer",
                 "description": (
-                    "Maximum combined output length to return (default 12000)."
+                    "Maximum combined output length to return (default 8000); longer output is stored for recall."
                 ),
-                "default": 12000,
+                "default": 8000,
             },
             "purpose": {
                 "type": "string",
@@ -296,7 +296,7 @@ def _bash_tool(args: Dict[str, Any], context) -> str:
         timeout_seconds=args.get("timeout_seconds")
         or (getattr(context, "variables", None) or getattr(getattr(context, "session", None), "variables", None)
             or {}).get("bash_default_timeout_s") or 120,
-        max_output_chars=args.get("max_output_chars", 12000),
+        max_output_chars=args.get("max_output_chars", 8000),
         session_type=session_type_from_context(context),
         session=getattr(context, "session", None),
     )

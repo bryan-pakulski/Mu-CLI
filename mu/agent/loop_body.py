@@ -295,6 +295,39 @@ def _batch_needs_collation(session, tool_calls, exec_results, early_results) -> 
     return total > collation_threshold_tokens(session)
 
 
+def _record_turn_call(session, response, est_cost) -> None:
+    """Note one provider call for the turn's stats: model, tokens, cost and context size.
+
+    Context size is the request's fill in real provider tokens (budgets.effective_fill),
+    the same figure the context map shows. Never breaks a turn.
+    """
+    try:
+        calls = getattr(session, "_turn_calls", None)
+        if calls is None:
+            calls = session._turn_calls = []
+        context_tokens, context_limit = 0, 0
+        try:
+            from mu.session.budgets import effective_fill
+
+            cl100k = int(getattr(session, "_last_prompt_cl100k_est", 0) or 0)
+            if cl100k:
+                fill = effective_fill(session, cl100k)
+                context_tokens, context_limit = int(fill["real_tokens"]), int(fill["real_limit"])
+        except Exception:  # noqa: BLE001 - observability only
+            pass
+        provider = getattr(session, "provider", None)
+        calls.append({
+            "model": str(getattr(provider, "model_name", "") or "unknown"),
+            "input": int(getattr(response, "input_tokens", 0) or 0),
+            "output": int(getattr(response, "output_tokens", 0) or 0),
+            "cost": float(est_cost) if est_cost is not None else None,
+            "context_tokens": context_tokens,
+            "context_limit": context_limit,
+        })
+    except Exception:  # noqa: BLE001 - observability only
+        pass
+
+
 def _fold_turn_context(session, turn_start_index, iteration) -> dict | None:
     """Turn-boundary fold seam (context_packaging_v2 P2).
 
@@ -459,6 +492,24 @@ def _pause_mission_on_interrupt(session) -> None:
         logger.debug("loop mission pause on interrupt failed", exc_info=True)
 
 
+def _fold_in_turn(session, turn_start_index, iteration) -> bool:
+    """Clear the running turn's older tool results once it passes its budget; True when it did."""
+    try:
+        from mu.session.context_maintenance import fold_in_turn
+
+        session.session_manager._pending_compaction_iter = int(iteration)
+        report = fold_in_turn(session, turn_start_index)
+    except Exception as exc:  # noqa: BLE001 - a fold must never break a turn
+        logger.debug("In-turn fold skipped: %s", exc)
+        return False
+    if report.get("folded"):
+        logger.info(
+            "In-turn fold: archived %d tool result(s); turn was %d projected tokens (budget %d).",
+            report["changed"], report["turn_tokens"], report["budget"],
+        )
+    return bool(report.get("folded"))
+
+
 def _deliver_interim(session, turn_start_index) -> bool:
     """Append waiting interim messages to history; True when any were delivered."""
     from mu.session.interim import deliver_pending
@@ -486,6 +537,9 @@ def run_turn(session, text, *, origin="user"):
     session._verify_nudged = False
     session._turn_started_at = time.time()
     session._turn_api_seconds = 0.0
+    # One record per provider call (model, tokens, cost, context size): the turn's
+    # stats summarise them for the per-turn model / context / cost analysis.
+    session._turn_calls = []
     session._hook_abort_requested = False
     session._hook_abort_reason = None
     # Fix #13: reset the consolidation guard each turn so a max-iterations
@@ -1176,7 +1230,8 @@ def run_turn(session, text, *, origin="user"):
                 pass
         # Interim messages the user sent while this turn ran join the conversation
         # here: after the previous step's tool results, before the next provider call.
-        if iteration > 0 and _deliver_interim(session, turn_start_index):
+        delivered = iteration > 0 and _deliver_interim(session, turn_start_index)
+        if delivered or (iteration > 0 and _fold_in_turn(session, turn_start_index, iteration)):
             messages = session._build_messages_from_history(
                 session._prepare_runtime_history(turn_start_index),
                 {"role": "system", "parts": []},
@@ -1724,6 +1779,7 @@ def run_turn(session, text, *, origin="user"):
                 cached_tokens=getattr(response, "cached_tokens", 0) or 0,
                 reasoning_tokens=getattr(response, "reasoning_tokens", 0) or 0,
             )
+            _record_turn_call(session, response, est_cost)
             cost_str = ""
             if est_cost is not None:
                 total_cost += est_cost

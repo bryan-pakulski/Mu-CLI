@@ -56,6 +56,18 @@ async def get_memory_timeline(
     return get_context_timeline(session, limit=limit)
 
 
+@router.get("/turns")
+async def get_turn_analysis(
+    limit: int = Query(default=200, ge=1, le=1000),
+    session: Any = Depends(require_session),
+) -> Dict[str, Any]:
+    """Per-turn model, peak context use and cost, per-model totals and plain-language insights."""
+    from mu.session.turn_analysis import build_turn_analysis
+
+    history = list(getattr(getattr(session, "session_manager", None), "history", None) or [])
+    return build_turn_analysis(history, limit=limit)
+
+
 @router.get("/content")
 async def get_memory_layer_content(
     layer: str = "",

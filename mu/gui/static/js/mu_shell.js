@@ -180,6 +180,7 @@
             decoration: window.MuDecoration ? window.MuDecoration.preference() : null,
             palette: window.MuPalette ? window.MuPalette.preference() : null,
             scenery: window.MuScenery ? window.MuScenery.preference() : null,
+            accent: window.MuAccent ? window.MuAccent.preference() : null,
             glass: window.MuGlass ? window.MuGlass.preference() : null,
             blur: window.MuGlassBlur ? window.MuGlassBlur.preference() : null,
             textScale: window.MuTextScale ? window.MuTextScale.preference() : null,
@@ -190,6 +191,7 @@
     window.addEventListener('mucli-decoration-change', broadcast);
     window.addEventListener('mucli-palette-change', broadcast);
     window.addEventListener('mucli-scenery-change', broadcast);
+    window.addEventListener('mucli-accent-change', broadcast);
     window.addEventListener('mucli-glass-change', broadcast);
     window.addEventListener('mucli-text-scale-change', broadcast);
 

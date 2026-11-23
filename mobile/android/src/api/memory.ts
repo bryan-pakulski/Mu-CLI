@@ -130,6 +130,38 @@ export interface RecallReceipt {
   created_at: number;
 }
 
+/** One finished turn (GET /api/memory/turns): its main model, peak context use and cost.
+ * context_* are null for turns saved before tracking began (missing, not zero). */
+export interface TurnAnalysisTurn {
+  index: number;
+  n: number;
+  model: string | null;
+  models: Record<string, number>;
+  cost: number;
+  input: number;
+  output: number;
+  tool_calls: number;
+  context_pct: number | null;
+  context_tokens: number | null;
+  context_limit: number | null;
+  preview: string;
+}
+
+export interface TurnAnalysisModel {
+  model: string;
+  turns: number;
+  cost: number;
+  avg_cost: number;
+  avg_context_pct: number | null;
+}
+
+export interface TurnAnalysis {
+  turns: TurnAnalysisTurn[];
+  models: TurnAnalysisModel[];
+  insights: { kind: string; text: string }[];
+  totals: { turns: number; all_turns: number; cost: number; input: number; output: number };
+}
+
 const sessionQuery = () => ({
   session_name: useConnectionStore.getState().activeSessionName || undefined,
 });
@@ -137,6 +169,8 @@ const sessionQuery = () => ({
 export const memoryApi = {
   getState: (cols?: number, rows?: number) =>
     api.get<MemorySnapshot>('/api/memory/state', { query: { ...sessionQuery(), cols, rows } }),
+  getTurns: (limit = 200) =>
+    api.get<TurnAnalysis>('/api/memory/turns', { query: { ...sessionQuery(), limit } }),
   getTimeline: (limit = 360) =>
     api.get<ContextTimeline>('/api/memory/timeline', {
       query: { ...sessionQuery(), limit },

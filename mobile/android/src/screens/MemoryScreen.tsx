@@ -16,8 +16,10 @@ import {
   MemoryLayer,
   MemorySnapshot,
   RecallReceipt,
+  TurnAnalysis,
   memoryApi,
 } from '../api/memory';
+import { TurnAnalysisCard } from '../components/TurnAnalysisCard';
 import { sessionsApi } from '../api/sessions';
 import { useConnectionStore } from '../store/connection';
 import { formatSeconds, formatTokenCount, formatUsd } from '../ui/turnStats';
@@ -48,6 +50,7 @@ export function MemoryScreen() {
   const [totals, setTotals] = useState<Record<string, number> | null>(null);
   const [snapshot, setSnapshot] = useState<MemorySnapshot | null>(null);
   const [contextTimeline, setContextTimeline] = useState<ContextTimeline | null>(null);
+  const [turnAnalysis, setTurnAnalysis] = useState<TurnAnalysis | null>(null);
   const [contextView, setContextView] = useState<ContextView>('heatmap');
   const [selectedContextPoint, setSelectedContextPoint] = useState<ContextTimelinePoint | null>(null);
   const [ledger, setLedger] = useState<DurableMemoryList | null>(null);
@@ -83,6 +86,7 @@ export function MemoryScreen() {
         .then(active => setTotals((active.tokens as Record<string, number>) || null))
         .catch(() => setTotals(null));
       setContextTimeline(timeline);
+      memoryApi.getTurns().then(setTurnAnalysis).catch(() => setTurnAnalysis(null));
       if (timeline.points.length) {
         setSelectedContextPoint(timeline.points[timeline.points.length - 1]);
       }
@@ -264,6 +268,11 @@ export function MemoryScreen() {
             </View>
             {/* Wash stacked layer bar (G§9.14): layer pigments, direct labels. */}
             <LayerBar testID="memory-layer-bar" layers={snapshot.layers.map(layer => ({ id: layer.id, tokens: layer.tokens, name: layer.name }))} limit={snapshot.context_limit} />
+          </PanelSection>
+
+          <PanelSection title="Turns" testID="turns-section">
+            <Text variant="caption" tone="ink3">Model, peak context use and cost for each finished turn.</Text>
+            <TurnAnalysisCard data={turnAnalysis} />
           </PanelSection>
 
           <PanelSection title={contextView === 'heatmap' ? 'Layer evolution' : 'Context churn'}>

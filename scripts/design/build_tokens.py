@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from mu.design import (  # noqa: E402
-    SEMANTICS, STEPS, THEMES, TOKENS_PATH, VOCABULARY_PATH, destinations, load_tokens, load_vocabulary, palettes,
-    scenery,
+    SEMANTICS, STEPS, THEMES, TOKENS_PATH, VOCABULARY_PATH, accent_hues, destinations, load_tokens, load_vocabulary,
+    palettes, scenery,
 )
 
 CSS_OUT = ROOT / "mu/gui/static/css/wash/tokens.css"
@@ -104,6 +104,16 @@ def web_scale(tokens: dict) -> dict:
 # --- CSS ---------------------------------------------------------------------
 
 
+def _hue_lines(theme: str) -> list[str]:
+    """The accent-only hues (tokens.json accents.hues) for Paper (light) or Dusk (dark)."""
+    return [f"  --wash-{name}-{step}: {modes[theme][step]};" for name, modes in accent_hues().items() for step in STEPS]
+
+
+def _pick(step: str, fallback: str) -> str:
+    """An accent variable that follows the picker (html[data-accent] sets --mu-pick-accent-*)."""
+    return f"var(--mu-pick-accent-{step}, {fallback})"
+
+
 def _theme_block(theme: str) -> list[str]:
     tokens = load_tokens()
     spec = tokens["themes"][theme]
@@ -113,6 +123,7 @@ def _theme_block(theme: str) -> list[str]:
     for name, steps in spec["pigment"].items():
         for step in STEPS:
             lines.append(f"  --wash-{name}-{step}: {steps[step]};")
+    lines += _hue_lines(theme)
     tint = spec["shadow"]["tint"]
     for level, value in tokens["elevation"].items():
         lines.append(f"  --wash-elevation-{level}: {value.replace('{tint}', tint)};")
@@ -157,6 +168,7 @@ def _palette_block(name: str, mode: str) -> list[str]:
     for pig, steps in spec["pigment"].items():
         for step in STEPS:
             lines.append(f"  --wash-{pig}-{step}: {steps[step]};")
+    lines += _hue_lines("paper" if mode == "light" else "dusk")
     tint = spec["shadow"]["tint"]
     for level, value in tokens["elevation"].items():
         lines.append(f"  --wash-elevation-{level}: {value.replace('{tint}', tint)};")
@@ -177,8 +189,10 @@ def _destination_css() -> str:
     default = dest.get("insights") or next(iter(dest.values()))
     def block(spec):
         pig, scene = spec["accent"], spec["ambient"]
-        return (f"  --mu-accent: var(--wash-{pig}-pigment);\n  --mu-accent-ink: var(--wash-{pig}-ink);\n"
-                f"  --mu-accent-wash: var(--wash-{pig}-wash);\n  --mu-ambient-art: var(--wash-art-scene-{scene});\n"
+        return (f"  --mu-accent: {_pick('pigment', f'var(--wash-{pig}-pigment)')};\n"
+                f"  --mu-accent-ink: {_pick('ink', f'var(--wash-{pig}-ink)')};\n"
+                f"  --mu-accent-wash: {_pick('wash', f'var(--wash-{pig}-wash)')};\n"
+                f"  --mu-ambient-art: var(--wash-art-scene-{scene});\n"
                 f"  --mu-ambient-tint: var(--wash-{pig}-wash);\n")
     out.append(":root {\n" + block(default) + "}\n")
     for name, spec in dest.items():
@@ -201,8 +215,10 @@ def _scenery_css() -> str:
             return f"var(--wash-art-page-{pack}-{page})" if page in pages else f"var(--wash-art-scene-{pack})"
         out.append(
             f"\n/* scenery: {spec['label']} */\n{root},\n{root} [data-mode] {{\n"
-            f"  --mu-accent: var(--wash-{pig}-pigment);\n  --mu-accent-ink: var(--wash-{pig}-ink);\n"
-            f"  --mu-accent-wash: var(--wash-{pig}-wash);\n  --mu-ambient-art: var(--wash-art-scene-{pack});\n"
+            f"  --mu-accent: {_pick('pigment', f'var(--wash-{pig}-pigment)')};\n"
+            f"  --mu-accent-ink: {_pick('ink', f'var(--wash-{pig}-ink)')};\n"
+            f"  --mu-accent-wash: {_pick('wash', f'var(--wash-{pig}-wash)')};\n"
+            f"  --mu-ambient-art: var(--wash-art-scene-{pack});\n"
             f"  --mu-ambient-tint: var(--wash-{pig}-wash);\n}}\n"
             f"{root} {{\n  --wash-art-hero: {hero('chat')};\n  --wash-art-work: {hero('work')};\n"
             f"  --wash-art-env: {hero('environments')};\n"
@@ -221,6 +237,17 @@ def _scenery_css() -> str:
                 f"  --w-ambient: var(--wash-art-page-{pack}-{page}-ambient);\n"
                 f"  --w-ambient-sm: var(--wash-art-page-{pack}-{page}-ambient-sm);\n}}\n")
     return "\n/* scenery packs (tokens.json scenery) */" + "".join(out) if out else ""
+
+
+def _accent_css() -> str:
+    """The accent picker (tokens.json accents): html[data-accent="<name>"] sets --mu-pick-accent-*,
+    which the semantic accent and every destination / scenery accent read before their own pigment."""
+    out = []
+    for row in load_tokens()["accents"]["choices"]:
+        name = row["name"]
+        out.append(f':root[data-accent="{name}"] {{\n'
+                   + "".join(f"  --mu-pick-accent-{step}: var(--wash-{name}-{step});\n" for step in STEPS) + "}\n")
+    return "\n/* accent picker (tokens.json accents) */\n" + "".join(out)
 
 
 def _palette_css() -> str:
@@ -244,7 +271,8 @@ def _static_block() -> list[str]:
     for role in SEMANTICS:
         name = tokens["semantic"][role]
         for step in STEPS:
-            lines.append(f"  --wash-{role}-{step}: var(--wash-{name}-{step});")
+            value = f"var(--wash-{name}-{step})"
+            lines.append(f"  --wash-{role}-{step}: {_pick(step, value) if role == 'accent' else value};")
     lines += [
         "  --wash-neutral-wash: var(--wash-sunken);",
         "  --wash-neutral-pigment: var(--wash-ink-3);",
@@ -312,6 +340,7 @@ def build_css() -> str:
         + _palette_css()
         + _destination_css()
         + _scenery_css()
+        + _accent_css()
         + "}\n"
     )
 
@@ -342,12 +371,15 @@ def build_hljs() -> str:
 # --- JS / TS -------------------------------------------------------------------
 
 
-def _flat(spec: dict) -> dict:
+def _flat(spec: dict, theme: str) -> dict:
     tokens = load_tokens()
     flat = dict(spec["color"])
     for name, steps in spec["pigment"].items():
         for step in STEPS:
             flat[f"{name}-{step}"] = steps[step]
+    for name, modes in accent_hues().items():
+        for step in STEPS:
+            flat[f"{name}-{step}"] = modes[theme][step]
     for role in SEMANTICS:
         for step in STEPS:
             flat[f"{role}-{step}"] = spec["pigment"][tokens["semantic"][role]][step]
@@ -364,6 +396,9 @@ def _flat_theme(theme: str) -> dict:
     for name, steps in spec["pigment"].items():
         for step in STEPS:
             flat[f"{name}-{step}"] = steps[step]
+    for name, modes in accent_hues().items():
+        for step in STEPS:
+            flat[f"{name}-{step}"] = modes[theme][step]
     for role in SEMANTICS:
         for step in STEPS:
             flat[f"{role}-{step}"] = spec["pigment"][tokens["semantic"][role]][step]
@@ -398,10 +433,11 @@ def _payload(*, web: bool = True) -> dict:
         "glassEffect": tokens["glass"],
         "vocabulary": load_vocabulary(),
         "palettes": {name: {"label": spec["label"], "note": spec["note"],
-                            "paper": _flat(spec["light"]), "dusk": _flat(spec["dark"])}
+                            "paper": _flat(spec["light"], "paper"), "dusk": _flat(spec["dark"], "dusk")}
                      for name, spec in palettes().items()},
         "destination": destinations(),
         "scenery": scenery(),
+        "accents": [{"name": row["name"], "label": row["label"]} for row in tokens["accents"]["choices"]],
         "textScale": {k: v for k, v in (tokens.get("density") or {}).get("text_scale", {}).items() if not k.startswith("_")},
     }
 

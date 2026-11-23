@@ -294,6 +294,40 @@ def _preflight_context_check(
         total, context_limit, response_reserve, max_prompt, overshoot,
     )
     emergency_budget = max(512, max_prompt - prompt_tokens - tool_tokens)
+    # Shrink to a low-water mark, not just under the ceiling: trimming only the overshoot
+    # re-fired on the next call, and every summary roll rewrote the system prompt, so the
+    # prompt cache never matched. Clear old tool results first (no summary call, system
+    # prompt untouched); summarize only if clearing cannot get under the ceiling.
+    try:
+        target_pct = int(session.variables.get("context_emergency_target_pct", 60) or 60)
+    except (TypeError, ValueError, AttributeError):
+        target_pct = 60
+    target_pct = max(20, min(target_pct, 95))
+    low_water = max(512, min(int(emergency_budget * 0.85),
+                             int(max_prompt * target_pct / 100) - prompt_tokens - tool_tokens))
+    if hasattr(session, "_build_messages_from_history"):
+        try:
+            from mu.session.context_maintenance import clear_to_budget
+
+            session.session_manager._pending_compaction_iter = int(
+                getattr(session, "_trace_current_iter", 0) or 0
+            )
+            cleared = clear_to_budget(session, low_water, kind="emergency_clear")
+            if cleared["changed"]:
+                messages = _reattach_runtime_state(session, session._build_messages_from_history(
+                    session._prepare_runtime_history(turn_start_index=turn_start_index),
+                    {"role": "system", "parts": []},
+                )[:-1])
+                cleared_total = prompt_tokens + _estimate_messages_tokens(messages) + tool_tokens
+                if cleared_total <= max_prompt:
+                    logger.info(
+                        "Emergency clear: archived %d tool result(s); %d -> %d tokens "
+                        "(target %d%% of %d).",
+                        cleared["changed"], total, cleared_total, target_pct, max_prompt,
+                    )
+                    return system_prompt, messages
+        except Exception as exc:  # noqa: BLE001 - fall through to summarization
+            logger.warning("Emergency clear failed: %s", exc)
     base_keep_recent = resolve_keep_recent(session, emergency=True)
     # R3 / FM-8: even emergency compaction must respect the per-turn
     # tool-result floor so tool results just received stay verbatim.
@@ -313,7 +347,7 @@ def _preflight_context_check(
                 getattr(session, "_trace_current_iter", 0) or 0
             )
             session.session_manager.roll_history_summary_to_token_budget(
-                int(emergency_budget * 0.85),
+                low_water,
                 keep_recent=max(2, base_keep_recent - round_idx * 2),
                 max_passes=6,
                 provider=session.provider,

@@ -16,7 +16,7 @@ jest.mock('../../src/components/NewThreadSheet', () => ({ NewThreadSheet: () => 
 
 import { sessionsApi } from '../../src/api/sessions';
 import { threadsApi } from '../../src/api/threads';
-import { SessionsDrawer, canDeleteThread, nestSessions, sessionSign, threadSign } from '../../src/components/chat/SessionsDrawer';
+import { SessionsDrawer, canDeleteThread, groupFamilies, nestSessions, sessionSign, threadSign } from '../../src/components/chat/SessionsDrawer';
 import { useConnectionStore } from '../../src/store/connection';
 import { usePromptStore } from '../../src/store/prompts';
 import { ThemeProvider } from '../../src/theme/ThemeContext';
@@ -203,5 +203,38 @@ it('stops refreshing the list while the app is not in front', async () => {
   if (state) Object.defineProperty(AppState, 'currentState', state);
   ui.unmount();
   jest.useRealTimers();
+});
+
+// Loaded sessions group above the rest; each group folds away, and so does each session's threads.
+it('groups loaded sessions first and folds groups and threads', async () => {
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByTestId('drawer-group-unloaded')).toBeTruthy());
+  expect(ui.getByTestId('drawer-group-loaded')).toBeTruthy();
+  // The open session's threads start unfolded.
+  expect(ui.getByTestId('thread-main-review')).toBeTruthy();
+  expect(ui.getByTestId('session-old')).toBeTruthy();
+
+  fireEvent.press(ui.getByTestId('drawer-group-unloaded'));
+  expect(ui.queryByTestId('session-old')).toBeNull();
+  expect(ui.getByTestId('session-build')).toBeTruthy();
+  fireEvent.press(ui.getByTestId('drawer-group-unloaded'));
+  expect(ui.getByTestId('session-old')).toBeTruthy();
+
+  fireEvent.press(ui.getByTestId('threads-toggle-main'));
+  expect(ui.queryByTestId('thread-main-review')).toBeNull();
+  expect(ui.getByTestId('session-main')).toBeTruthy();
+  fireEvent.press(ui.getByTestId('drawer-group-loaded'));
+  expect(ui.queryByTestId('session-main')).toBeNull();
+});
+
+it('puts a family in the loaded group when only a thread is loaded', () => {
+  const s = (name: string, extra = {}) => ({ name, is_current: false, is_loaded: false, is_busy: false, modified_at: '', modified_unix: 0, ...extra });
+  const groups = groupFamilies(nestSessions([
+    s('parent'), s('alone'), s('parent-t', { thread_parent: 'parent', is_loaded: true }),
+  ] as never));
+  expect(groups.map(group => group.label)).toEqual(['Loaded', 'Not loaded']);
+  expect(groups[0].families.map(f => f.session.name)).toEqual(['parent']);
+  expect(groups[1].families.map(f => f.session.name)).toEqual(['alone']);
+  expect(groupFamilies([]).length).toBe(0);
 });
 

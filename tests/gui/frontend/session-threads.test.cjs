@@ -105,3 +105,36 @@ test('a collapsed family\'s count shows when a hidden thread runs or needs you',
     prompts.queue = [{ id: 'p', session_name: 'parser-fix' }];
     assert.equal(sessions.familyTone(family()), 'attention');
 });
+
+// The sidebar splits into loaded families first, then the rest; a family counts as loaded when
+// its session or any thread is in memory. Each group folds away, open by default, the choice is
+// remembered, and a filter opens both.
+test('groups loaded families above unloaded ones, each group collapsible', async t => {
+    const { sessions, window } = await sessionsStore(t, [
+        { name: 'alpha', thread_parent: '', is_loaded: false },
+        { name: 'parent', thread_parent: '', is_loaded: false },
+        { name: 'docs', thread_parent: 'parent', thread_title: 'Write docs', thread_created_at: 20, is_loaded: true },
+        { name: 'zeta', thread_parent: '', is_loaded: true },
+    ]);
+    sessions.loaded = ['docs', 'zeta'];
+    // Arrays built inside the jsdom window are a different realm: copy before deepEqual.
+    const names = list => Array.from(list, x => x);
+    const groups = sessions.groups();
+    assert.deepEqual(names(groups.map(g => g.key)), ['loaded', 'unloaded']);
+    assert.deepEqual(names(groups[0].families.map(f => f.name)).sort(), ['parent', 'zeta']);
+    assert.deepEqual(names(groups[1].families.map(f => f.name)), ['alpha']);
+    // Flat order follows the groups: loaded families (with threads) come first.
+    assert.equal(sessions.rows().at(-1).name, 'alpha');
+
+    assert.equal(sessions.isGroupOpen('unloaded'), true);
+    sessions.toggleGroup('unloaded');
+    assert.equal(sessions.isGroupOpen('unloaded'), false);
+    assert.equal(JSON.parse(window.localStorage.getItem('mucli-sessions-groups')).unloaded, false);
+    // A filter opens every group so matches show.
+    assert.equal(sessions.isGroupOpen('unloaded', 'alp'), true);
+
+    // An empty group is omitted.
+    sessions.loaded = [];
+    sessions.list = sessions.list.map(s => ({ ...s, is_loaded: false }));
+    assert.deepEqual(names(sessions.groups().map(g => g.key)), ['unloaded']);
+});

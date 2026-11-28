@@ -143,19 +143,34 @@
         <input type="search" class="w-sessions__filter" placeholder="Filter sessions" aria-label="Filter sessions"
                x-show="$store.sessions.list.length > 8" x-cloak x-model="q"
                @keydown.escape.stop="q = ''">
-        <ul class="w-sessions">
-            <template x-for="s in $store.sessions.families(q)" :key="s.name">
-                <li class="w-session-family">
-                    {{ session_row(false) }}
-                    <ul class="w-session__threads" role="group" :aria-label="'Threads of ' + s.name"
-                        x-show="s.threads.length && $store.sessions.isExpanded(s, q)" x-cloak>
-                        <template x-for="s in s.threads" :key="s.name">
-                            <li>{{ session_row(true) }}</li>
-                        </template>
-                    </ul>
-                </li>
-            </template>
-        </ul>
+        {#- Loaded sessions first, a divider, then the rest; each group and each
+            session's threads collapse. -#}
+        <template x-for="g in $store.sessions.groups(q)" :key="g.key">
+            <div class="w-session-group" :data-group="g.key">
+                <button type="button" class="w-session-group__head"
+                        :aria-expanded="String($store.sessions.isGroupOpen(g.key, q))"
+                        :aria-controls="'w-session-group-' + g.key"
+                        @click="$store.sessions.toggleGroup(g.key, q)">
+                    <span class="w-session-group__twisty" aria-hidden="true">{{ w.icon("chevron-right", size="sm") }}</span>
+                    <span class="w-session-group__label" x-text="g.label"></span>
+                    <span class="w-count" x-text="g.families.length"></span>
+                </button>
+                <ul class="w-sessions" :id="'w-session-group-' + g.key"
+                    x-show="$store.sessions.isGroupOpen(g.key, q)" x-cloak>
+                    <template x-for="s in g.families" :key="s.name">
+                        <li class="w-session-family">
+                            {{ session_row(false) }}
+                            <ul class="w-session__threads" role="group" :aria-label="'Threads of ' + s.name"
+                                x-show="s.threads.length && $store.sessions.isExpanded(s, q)" x-cloak>
+                                <template x-for="s in s.threads" :key="s.name">
+                                    <li>{{ session_row(true) }}</li>
+                                </template>
+                            </ul>
+                        </li>
+                    </template>
+                </ul>
+            </div>
+        </template>
     </section>
 </div>
 {% endif %}{% endblock %}

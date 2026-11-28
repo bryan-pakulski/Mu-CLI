@@ -210,7 +210,13 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   // FlatList requires a stable viewabilityConfig identity.
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 20 });
 
+  // A jump moves the list at most twice: when the target row isn't laid out yet, one estimated
+  // scroll brings it into the render window, then one exact jump lands on it once measured.
+  // The old fixed-interval retry loop moved the list up to a dozen times per tap.
   const jumpToCheckpoint = useCallback((messageIndex: number) => {
+    // A new tap replaces any jump still in progress.
+    if (checkpointRetryTimerRef.current) clearTimeout(checkpointRetryTimerRef.current);
+    checkpointRetryTimerRef.current = null;
     followOutputRef.current = false;
     pendingCheckpointIndexRef.current = messageIndex;
     checkpointJumpAttemptsRef.current = 0;
@@ -221,13 +227,19 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
   const onCheckpointScrollFailed = useCallback(({ index, averageItemLength }: { index: number; averageItemLength: number }) => {
     if (pendingCheckpointIndexRef.current !== index) return;
     checkpointJumpAttemptsRef.current += 1;
+    if (checkpointJumpAttemptsRef.current > 1) {
+      // The exact jump still couldn't land: stay where the estimate put us.
+      pendingCheckpointIndexRef.current = null;
+      return;
+    }
     flatListRef.current?.scrollToOffset({ offset: Math.max(0, index * Math.max(1, averageItemLength)), animated: false });
     if (checkpointRetryTimerRef.current) clearTimeout(checkpointRetryTimerRef.current);
-    if (checkpointJumpAttemptsRef.current >= 6) return;
+    // Give the list time to render and measure rows around the estimate before the exact jump.
     checkpointRetryTimerRef.current = setTimeout(() => {
+      checkpointRetryTimerRef.current = null;
       if (pendingCheckpointIndexRef.current !== index) return;
       flatListRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
-    }, 96);
+    }, 250);
   }, []);
 
   const loadOlderCheckpoints = useCallback(() => {

@@ -24,6 +24,8 @@ import { ActionSheet, BoardSection, Row, type MenuItem } from '../../ui/Mu';
 import { SlidePanel, type SlidePanelHandle } from '../SlidePanel';
 import { Button } from '../../ui/Button';
 import { Text } from '../../ui/Text';
+import { Icon } from '../../ui/Icon';
+import { Pressable } from '../../ui/Pressable';
 import { NewSessionSheet } from '../NewSessionSheet';
 import { NewThreadSheet } from '../NewThreadSheet';
 import { sortSessions } from '../SessionStatusBadge';
@@ -67,6 +69,38 @@ export function nestSessions(sessions: readonly SessionSummary[], activeName?: s
   }));
 }
 
+export type SessionGroup = { key: 'loaded' | 'unloaded'; label: string; families: SessionFamily[] };
+
+/** Loaded families first, then the rest; a family is loaded when its session or any thread is. Empty groups are left out. */
+export function groupFamilies(families: readonly SessionFamily[]): SessionGroup[] {
+  const live = (f: SessionFamily) => !!f.session.is_loaded || f.threads.some(t => !!t.is_loaded);
+  const groups: SessionGroup[] = [
+    { key: 'loaded', label: 'Loaded', families: families.filter(live) },
+    { key: 'unloaded', label: 'Not loaded', families: families.filter(f => !live(f)) },
+  ];
+  return groups.filter(g => g.families.length > 0);
+}
+
+/** A family's threads start folded, except the family holding the open session (or one of its threads); the person's choice wins. */
+export function familyOpen(family: SessionFamily, activeName: string | null, chosen: Record<string, boolean>): boolean {
+  const pick = chosen[family.session.name];
+  if (pick !== undefined) return pick;
+  return family.session.name === activeName || family.threads.some(t => t.name === activeName);
+}
+
+function GroupHead({ group, open, onToggle }: { group: SessionGroup; open: boolean; onToggle: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable testID={`drawer-group-${group.key}`} accessibilityRole="button" accessibilityState={{ expanded: open }}
+      accessibilityLabel={`${group.label}, ${group.families.length} session${group.families.length === 1 ? '' : 's'}`}
+      onPress={onToggle} style={styles.groupHead}>
+      <Icon name={open ? 'chevron-down' : 'chevron-right'} size="sm" color={colors.ink3} />
+      <Text variant="label" style={{ flex: 1, color: colors.ink2 }}>{group.label}</Text>
+      <Text variant="caption" style={{ color: colors.ink3 }}>{String(group.families.length)}</Text>
+    </Pressable>
+  );
+}
+
 export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createRequestToken = 0 }: {
   visible: boolean;
   onClose: () => void;
@@ -88,6 +122,9 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   const [createSession, setCreateSession] = useState(false);
   const [createThread, setCreateThread] = useState(false);
   const [menu, setMenu] = useState<{ title: string; items: MenuItem[] } | null>(null);
+  // Folded groups (both open by default) and the person's per-family thread choices.
+  const [foldedGroups, setFoldedGroups] = useState<Record<string, boolean>>({});
+  const [familyChoice, setFamilyChoice] = useState<Record<string, boolean>>({});
 
   // One list request at a time: a slow server never has polls stacked behind each other.
   const loadingRef = useRef(false);
@@ -221,6 +258,53 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   ] });
 
   const families = nestSessions(sessions, activeSessionName);
+  const groups = groupFamilies(families);
+
+  const toggleFamily = (entry: SessionFamily) => {
+    const open_ = familyOpen(entry, activeSessionName, familyChoice);
+    setFamilyChoice(current => ({ ...current, [entry.session.name]: !open_ }));
+  };
+
+  // One session row, then its threads when the family is unfolded.
+  const familyRows = (entry: SessionFamily) => {
+    const { session, threads: family } = entry;
+    const active = session.name === activeSessionName;
+    const waiting = sessionNeedsYou(session, active, needsYou);
+    const threadsOpen = family.length > 0 && familyOpen(entry, activeSessionName, familyChoice);
+    const toggle = family.length ? (
+      <IconButton icon={threadsOpen ? 'chevron-down' : 'chevron-right'} testID={`threads-toggle-${session.name}`}
+        label={`${threadsOpen ? 'Hide' : 'Show'} threads of ${session.name}`} onPress={() => toggleFamily(entry)} />
+    ) : null;
+    const rows = [
+      <Row key={session.name} testID={`session-${session.name}`} status={sessionSign(session, active, needsYou)}
+        title={session.name}
+        sub={switching === session.name ? 'Opening…' : [session.session_type || 'workspace', family.length ? `${family.length} thread${family.length === 1 ? '' : 's'}` : '', waiting ? 'needs you' : session.is_busy ? 'working' : session.is_loaded ? 'loaded' : ''].filter(Boolean).join(' · ')}
+        selected={active}
+        accessibilityLabel={`${session.name}${active ? ', open' : ''}${waiting ? ', needs you' : session.is_busy ? ', working' : ''}`}
+        onPress={() => void open(session.name)} onLongPress={() => sessionMenu(session)}
+        actions={active || toggle ? <View style={styles.rowActions}>{active ? <Chip variant="meta">open</Chip> : null}{toggle}</View> : undefined} />,
+    ];
+    if (!threadsOpen) return rows;
+    return [...rows, ...family.map(child => {
+      const roster = rosterFor(child);
+      const open_ = child.name === activeSessionName;
+      const childWaiting = sessionNeedsYou(child, open_, needsYou);
+      const title = child.thread_title || child.name;
+      const state = roster ? roster.status.replace(/_/g, ' ') : childWaiting ? 'needs you' : child.is_busy ? 'working' : child.is_loaded ? 'loaded' : '';
+      const unread = roster?.unread_count || 0;
+      return (
+        <Row key={child.name} testID={`thread-${child.name}`} style={styles.thread}
+          status={roster && !childWaiting ? threadSign(roster.status) : sessionSign(child, open_, needsYou)}
+          title={title}
+          sub={switching === child.name ? 'Opening…' : ['thread', state, roster?.current_goal].filter(Boolean).join(' · ')}
+          when={unread > 0 ? `${unread} new` : undefined}
+          selected={open_}
+          accessibilityLabel={`${title}, thread of ${session.name}${open_ ? ', open' : ''}${state ? `, ${state}` : ''}${unread ? `, ${unread} unread` : ''}`}
+          onPress={() => void open(child.name)} onLongPress={() => threadMenu(child)}
+          actions={open_ ? <Chip variant="meta">open</Chip> : undefined} />
+      );
+    })];
+  };
 
   return (
     <>
@@ -233,39 +317,18 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
             </View>
             <ScrollView contentContainerStyle={styles.list}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}>
+              {/* Loaded sessions first, a divider, then the rest; each group and each session's threads fold. */}
               <BoardSection title="Sessions" count={families.length} empty={loading ? undefined : error || 'No saved sessions'} testID="drawer-sessions"
                 right={<IconButton icon="plus" label="New session" onPress={() => setCreateSession(true)} />}>
-                {families.flatMap(({ session, threads: family }) => {
-                  const active = session.name === activeSessionName;
-                  const waiting = sessionNeedsYou(session, active, needsYou);
-                  return [
-                    <Row key={session.name} testID={`session-${session.name}`} status={sessionSign(session, active, needsYou)}
-                      title={session.name}
-                      sub={switching === session.name ? 'Opening…' : [session.session_type || 'workspace', family.length ? `${family.length} thread${family.length === 1 ? '' : 's'}` : '', waiting ? 'needs you' : session.is_busy ? 'working' : session.is_loaded ? 'loaded' : ''].filter(Boolean).join(' · ')}
-                      selected={active}
-                      accessibilityLabel={`${session.name}${active ? ', open' : ''}${waiting ? ', needs you' : session.is_busy ? ', working' : ''}`}
-                      onPress={() => void open(session.name)} onLongPress={() => sessionMenu(session)}
-                      actions={active ? <Chip variant="meta">open</Chip> : undefined} />,
-                    ...family.map(child => {
-                      const roster = rosterFor(child);
-                      const open_ = child.name === activeSessionName;
-                      const childWaiting = sessionNeedsYou(child, open_, needsYou);
-                      const title = child.thread_title || child.name;
-                      const state = roster ? roster.status.replace(/_/g, ' ') : childWaiting ? 'needs you' : child.is_busy ? 'working' : child.is_loaded ? 'loaded' : '';
-                      const unread = roster?.unread_count || 0;
-                      return (
-                        <Row key={child.name} testID={`thread-${child.name}`} style={styles.thread}
-                          status={roster && !childWaiting ? threadSign(roster.status) : sessionSign(child, open_, needsYou)}
-                          title={title}
-                          sub={switching === child.name ? 'Opening…' : ['thread', state, roster?.current_goal].filter(Boolean).join(' · ')}
-                          when={unread > 0 ? `${unread} new` : undefined}
-                          selected={open_}
-                          accessibilityLabel={`${title}, thread of ${session.name}${open_ ? ', open' : ''}${state ? `, ${state}` : ''}${unread ? `, ${unread} unread` : ''}`}
-                          onPress={() => void open(child.name)} onLongPress={() => threadMenu(child)}
-                          actions={open_ ? <Chip variant="meta">open</Chip> : undefined} />
-                      );
-                    }),
-                  ];
+                {groups.flatMap((group, groupIndex) => {
+                  const groupOpen = !foldedGroups[group.key];
+                  const head = (
+                    <View key={`group-${group.key}`} style={groupIndex > 0 ? [styles.divider, { borderTopColor: colors.hairlineStrong }] : null}>
+                      <GroupHead group={group} open={groupOpen}
+                        onToggle={() => setFoldedGroups(current => ({ ...current, [group.key]: groupOpen }))} />
+                    </View>
+                  );
+                  return groupOpen ? [head, ...group.families.flatMap(familyRows)] : [head];
                 })}
               </BoardSection>
               {error ? <Button variant="ghost" label="Retry" onPress={() => void load()} /> : null}
@@ -286,4 +349,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.base, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   list: { padding: spacing.base, paddingBottom: spacing['2xl'] },
   thread: { marginLeft: spacing.lg },
+  rowActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 40, paddingHorizontal: spacing.xs },
+  divider: { marginTop: spacing.sm, paddingTop: spacing.xs, borderTopWidth: 1 },
 });

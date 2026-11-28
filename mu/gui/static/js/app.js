@@ -2123,9 +2123,37 @@ document.addEventListener("alpine:init", () => {
                 return threads.length ? [{ ...s, threads }] : [];
             });
         },
-        // The same, flat: a session with its threads directly below.
+        // The sidebar's two groups: loaded families first, then the rest. A family is loaded
+        // when its session or any of its threads is in memory, so a live thread never hides
+        // under an unloaded parent. Empty groups are omitted.
+        groups(q = "") {
+            const loaded = new Set(this.loaded || []);
+            const live = f => !!f.is_loaded || loaded.has(f.name)
+                || (f.threads || []).some(t => t.is_loaded || loaded.has(t.name));
+            const families = this.families(q);
+            return [
+                { key: "loaded", label: "Loaded", families: families.filter(live) },
+                { key: "unloaded", label: "Not loaded", families: families.filter(f => !live(f)) },
+            ].filter(g => g.families.length);
+        },
+        // The same, flat, in sidebar order: a session with its threads directly below.
         rows(q = "") {
-            return this.families(q).flatMap(s => [s, ...s.threads]);
+            return this.groups(q).flatMap(g => g.families).flatMap(s => [s, ...s.threads]);
+        },
+        // Each group collapses; open by default, the person's choice is remembered, and a
+        // filter opens both so every match shows.
+        groupsOpen: (() => {
+            try { return JSON.parse(localStorage.getItem("mucli-sessions-groups") || "{}") || {}; }
+            catch (e) { return {}; }
+        })(),
+        isGroupOpen(key, q = "") {
+            if (String(q || "").trim()) return true;
+            return (this.groupsOpen || {})[key] !== false;
+        },
+        toggleGroup(key, q = "") {
+            this.groupsOpen = { ...this.groupsOpen, [key]: !this.isGroupOpen(key, q) };
+            try { localStorage.setItem("mucli-sessions-groups", JSON.stringify(this.groupsOpen)); }
+            catch (e) { /* private mode */ }
         },
         // Thread families collapse so a long list stays short. Collapsed by
         // default, except the family holding the open thread; the person's

@@ -224,9 +224,21 @@ def _subagent_history_anchors(
         turn_id = str(history[index].get("timeline_id") or "")
         if turn_id:
             history_by_timeline_id[turn_id] = index
+    # A batch whose spawn_agent result sits later in the window's last exchange,
+    # past the page edge, is placed exactly by that later page. Falling back to
+    # this page's user turn as well showed the same panel twice.
+    beyond_task_ids: set[str] = set()
+    index = scan_end
+    while index < len(history) and history[index].get("role") != "user":
+        for part in history[index].get("parts", []) or []:
+            if part.get("type") == "tool_result" and str(part.get("tool_name") or "") == "spawn_agent":
+                beyond_task_ids.update(_subagent_task_ids(part.get("tool_result")))
+        index += 1
     fallback: Dict[int, list[Dict[str, Any]]] = {}
     for batch_id, batch_states in states_by_batch.items():
         if batch_id in placed:
+            continue
+        if any(str(item.get("task_id") or "") in beyond_task_ids for item in batch_states):
             continue
         anchor_ids = [
             str(item.get("parent_turn_id") or "")
@@ -881,12 +893,19 @@ def _visualization_registry_anchors(
         if turn_id:
             turn_by_id[turn_id] = index
 
+    # The last exchange in the window really ends at the next user turn in the
+    # full history, not at the page edge: an exact anchor past the edge belongs
+    # to the next page, and treating it as invalid here re-attached the same card
+    # to this page's user turn (one card shown twice once both pages load).
+    exchange_end = window_end
+    while exchange_end < len(history) and history[exchange_end].get("role") != "user":
+        exchange_end += 1
     next_user: Dict[int, int] = {}
     for offset, index in enumerate(user_indexes):
         next_user[index] = (
             user_indexes[offset + 1]
             if offset + 1 < len(user_indexes)
-            else window_end
+            else exchange_end
         )
 
     exact: Dict[tuple[int, int], list[Dict[str, Any]]] = {}
@@ -920,7 +939,9 @@ def _visualization_registry_anchors(
                     in _VISUALIZATION_TOOL_NAMES
                 )
         if valid_exact:
-            exact.setdefault((history_index, part_index), []).append(visualization)
+            # Outside the window, its own page places it.
+            if window_start <= history_index < window_end:
+                exact.setdefault((history_index, part_index), []).append(visualization)
         else:
             fallback.setdefault(turn_index, []).append(visualization)
     return exact, fallback

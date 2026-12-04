@@ -31,6 +31,19 @@ import re
 import time
 from typing import Any, Optional
 
+from mu.trace import timing as _timing
+
+# Providers that don't stream tool calls deliver them whole as tool_call_complete.
+_CONTENT_EVENTS = frozenset({"text_delta", "thinking_delta", "tool_call_start", "tool_call_complete"})
+
+
+def _note_first_content(session, events):
+    """Pass the stream through unchanged, noting when its first content arrives."""
+    for ev in events:
+        if getattr(ev, "kind", None) in _CONTENT_EVENTS:
+            _timing.first_content(session)
+        yield ev
+
 from .hooks import HookContext, default_registry
 
 
@@ -351,14 +364,15 @@ def provider_generate_with_retry(
                 summary_before_hooks = getattr(session.session_manager, "conversation_summary", "")
 
             renderer = build_default_renderer(session.ui)
-            events = session.provider.stream(
+            _timing.attempt(session)
+            events = _note_first_content(session, session.provider.stream(
                 messages=messages,
                 system_prompt=system_prompt,
                 thinking=thinking,
                 tools=tools,
                 **_stream_cache_kwargs(session.provider, messages, session),
                 **_effort_kwargs(session),
-            )
+            ))
             response = renderer.consume(session.provider, events)
             post_ctx = HookContext(
                 point="post_provider_call",
@@ -422,6 +436,7 @@ def provider_generate_with_retry(
                     f"{total_budget_s:.0f}s budget used)."
                 )
             time.sleep(delay)
+            _timing.retry_wait(session, delay)
             elapsed += delay
 
 

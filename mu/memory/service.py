@@ -80,6 +80,28 @@ _KIND_MAP = {
 }
 
 
+# A model-written memory holds one durable fact. Narration ("I'll start by...") and failure
+# reports are run logs, not knowledge: the ledger refuses them so they never get recalled.
+_NARRATION_RE = re.compile(
+    r"(?i)^\s*(?:i'll|i will|i'm going to|let me|now i|next i|first,? i|okay|ok,|sure)\b"
+)
+_FAILURE_DUMP_RE = re.compile(
+    r"(?i)^\s*(?:specialist \S+ \(sa-[0-9a-f]+\):|sub-agent failed|error:|traceback)"
+)
+DEFAULT_MODEL_MEMORY_MAX_CHARS = 600
+# Term overlap (Jaccard) at which a new model memory restates an existing one of the same kind and
+# scope: the newer wording replaces the older in place (one record, a new revision) instead of
+# piling up near-copies.
+MERGE_SIMILARITY = 0.6
+# Expiry by kind (see DurableMemoryService.expire).
+DEFAULT_HANDOFF_DAYS = 7
+DEFAULT_OBSERVATION_DAYS = 30
+
+
+def _normalise(value: str) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
 class MemoryRejectedError(ValueError):
     """A capture was refused by the non-bypassable memory safety floor."""
 
@@ -153,6 +175,7 @@ class DurableMemoryService:
 
     def __init__(self, ledger: SQLiteMemoryLedger) -> None:
         self.ledger = ledger
+        self._last_expiry_at = 0.0
         self._scope_cache: Dict[tuple[str, str, str], tuple[float, ScopeContext]] = {}
         self._scope_lock = threading.RLock()
 
@@ -223,10 +246,21 @@ class DurableMemoryService:
         return context
 
     @staticmethod
-    def _guard_capture(statement: str) -> str:
+    def _guard_capture(statement: str, *, model_limit: int = 0) -> str:
+        """Safety floor for every write; ``model_limit`` adds the shape rules for model writes."""
         statement = str(statement or "").strip()
         if not statement:
             raise MemoryRejectedError("empty memory was not stored")
+        if model_limit > 0:
+            if len(statement) > model_limit:
+                raise MemoryRejectedError(
+                    f"memory is {len(statement)} characters (limit {model_limit}): save one fact "
+                    "per memory, shorten it, or split it"
+                )
+            if _NARRATION_RE.search(statement) or _FAILURE_DUMP_RE.search(statement):
+                raise MemoryRejectedError(
+                    "memory reads as narration or a failure report: save the durable fact itself"
+                )
         _redacted, redaction_count = redact_secrets(statement)
         if redaction_count or _CREDENTIAL_ASSIGNMENT_RE.search(statement):
             raise MemoryRejectedError(
@@ -255,7 +289,13 @@ class DurableMemoryService:
         reason: str = "",
         metadata: Dict[str, Any] | None = None,
     ) -> tuple[MemoryItem, bool]:
-        statement = self._guard_capture(statement)
+        model_limit = 0
+        if actor == "model":
+            variables = getattr(session, "variables", {}) or {}
+            model_limit = int(
+                variables.get("durable_memory_max_chars", DEFAULT_MODEL_MEMORY_MAX_CHARS) or 0
+            )
+        statement = self._guard_capture(statement, model_limit=model_limit)
         context = self.resolve_context(session)
         resolved = context.resolve(scope)
         session_name = str(
@@ -267,6 +307,12 @@ class DurableMemoryService:
         refs = _safe_source_refs(source_refs or [])
         if not refs:
             refs = [{"type": "session", "session_name": session_name}]
+        if actor == "model" and not supersedes_id and lifecycle == "active":
+            merged = self._merge_restatement(
+                statement, kind=kind, scope=resolved, tags=tags, refs=refs, reason=reason
+            )
+            if merged is not None:
+                return merged, False
         return self.ledger.remember(
             statement=statement,
             kind=kind,
@@ -363,6 +409,159 @@ class DurableMemoryService:
             entry.durable_id = item.id
             captured.append(item)
         return captured
+
+    def _merge_restatement(
+        self,
+        statement: str,
+        *,
+        kind: str,
+        scope: Dict[str, str],
+        tags: Sequence[str] | None,
+        refs: List[Dict[str, Any]],
+        reason: str,
+    ) -> MemoryItem | None:
+        """Revise the closest same-kind, same-scope active memory when ``statement`` restates it."""
+        terms = self._terms(statement)
+        if len(terms) < 3:
+            return None
+        best, best_score = None, 0.0
+        for item in self.ledger.list(
+            scopes=[(scope["type"], scope["key"])], lifecycle="active", kind=kind, limit=500
+        ):
+            # Only the model's own unpinned memories are rewritten; anything a person wrote or
+            # pinned stays as they left it.
+            if item.pinned or item.trust_origin != "model":
+                continue
+            other = self._terms(item.statement)
+            if not other:
+                continue
+            score = len(terms & other) / len(terms | other)
+            if score > best_score:
+                best, best_score = item, score
+        if best is None or best_score < MERGE_SIMILARITY:
+            return None
+        if _normalise(best.statement) == _normalise(statement):
+            return None  # exact restatement: the ledger's duplicate path reinforces it
+        return self.ledger.revise(
+            best.id,
+            {
+                "statement": statement,
+                "tags": sorted({*best.tags, *(str(t) for t in (tags or []))}),
+                "source_refs": [*best.source_refs, *refs],
+            },
+            expected_version=best.version,
+            actor="model",
+            reason=reason or f"merged restatement (similarity {best_score:.2f})",
+        )
+
+    def expire(
+        self,
+        *,
+        handoff_days: float = DEFAULT_HANDOFF_DAYS,
+        observation_days: float = DEFAULT_OBSERVATION_DAYS,
+        now: float | None = None,
+    ) -> List[MemoryItem]:
+        """Archive the model's own memories that have run their course, by kind.
+
+        - handoff: archived after ``handoff_days``, or a day after it was first recalled
+          (a note for the next turn has done its job once read).
+        - observation: archived when unused (not recalled) for ``observation_days``.
+        - decisions, findings, lessons, procedures and the rest stay until superseded.
+        Pinned memories and anything a person wrote are never touched. Archived memories
+        can be restored. A value of 0 or less turns that rule off.
+        """
+        now = time.time() if now is None else float(now)
+        day = 86400.0
+        expired: List[MemoryItem] = []
+        offset = 0
+        while True:
+            page = self.ledger.list(lifecycle="active", limit=500, offset=offset)
+            if not page:
+                break
+            offset += len(page)
+            for item in page:
+                if item.pinned or item.trust_origin != "model":
+                    continue
+                last_used = item.last_recalled_at or 0.0
+                reason = ""
+                if item.kind == "handoff" and handoff_days > 0:
+                    if now - item.created_at > handoff_days * day:
+                        reason = f"handoff older than {handoff_days:g} days"
+                    elif last_used and now - last_used > day:
+                        reason = "handoff already delivered"
+                elif item.kind == "observation" and observation_days > 0:
+                    if now - max(last_used, item.created_at) > observation_days * day:
+                        reason = f"observation unused for {observation_days:g} days"
+                if not reason:
+                    continue
+                try:
+                    expired.append(
+                        self.ledger.action(
+                            item.id,
+                            "archive",
+                            actor="maintenance",
+                            reason=f"expired: {reason}",
+                            expected_version=item.version,
+                        )
+                    )
+                except (MemoryConflictError, KeyError, ValueError):
+                    continue  # changed underneath us; the next pass decides again
+        return expired
+
+    @staticmethod
+    def health(item: MemoryItem, session: Any = None, *, now: float | None = None) -> Dict[str, Any]:
+        """What Memory Center flags on a memory: never recalled, when :meth:`expire` will archive
+        it (same rules), and whether it is longer than a model memory may be."""
+        variables = getattr(session, "variables", {}) or {}
+        now = time.time() if now is None else float(now)
+        day = 86400.0
+        last_used = item.last_recalled_at or 0.0
+        expires_at: float | None = None
+        if item.lifecycle == "active" and not item.pinned and item.trust_origin == "model":
+            if item.kind == "handoff":
+                days = float(variables.get("durable_memory_handoff_days", DEFAULT_HANDOFF_DAYS) or 0)
+                if days > 0:
+                    expires_at = item.created_at + days * day
+                    if last_used:
+                        expires_at = min(expires_at, last_used + day)
+            elif item.kind == "observation":
+                days = float(variables.get("durable_memory_observation_days", DEFAULT_OBSERVATION_DAYS) or 0)
+                if days > 0:
+                    expires_at = max(last_used, item.created_at) + days * day
+        limit = int(variables.get("durable_memory_max_chars", DEFAULT_MODEL_MEMORY_MAX_CHARS) or 0)
+        return {
+            "never_used": not item.recall_count,
+            "expires_at": expires_at,
+            "expiring": expires_at is not None and expires_at - now < 2 * day,
+            "oversized": bool(limit) and len(item.statement) > limit,
+        }
+
+    def core_for_scope(self, scope_type: str, scope_key: str) -> List[MemoryItem]:
+        """The project's core: its active pinned memories, recalled every turn."""
+        return [
+            item
+            for item in self.ledger.list(
+                scopes=[(scope_type, scope_key)], lifecycle="active", limit=1000
+            )
+            if item.pinned
+        ]
+
+    def maybe_expire(self, session: Any, *, interval_seconds: float = 3600.0) -> List[MemoryItem]:
+        """Run :meth:`expire` with the session's settings at most once per ``interval_seconds``."""
+        now = time.time()
+        if now - self._last_expiry_at < interval_seconds:
+            return []
+        self._last_expiry_at = now
+        variables = getattr(session, "variables", {}) or {}
+        return self.expire(
+            handoff_days=float(
+                variables.get("durable_memory_handoff_days", DEFAULT_HANDOFF_DAYS) or 0
+            ),
+            observation_days=float(
+                variables.get("durable_memory_observation_days", DEFAULT_OBSERVATION_DAYS) or 0
+            ),
+            now=now,
+        )
 
     @staticmethod
     def _terms(value: str) -> set[str]:

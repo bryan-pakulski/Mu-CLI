@@ -1409,6 +1409,9 @@ class Session:
         total_cost: float,
         error: str | None = None,
     ) -> dict:
+        from mu.trace import timing as _timing
+
+        _timing.mark(self, "end_of_turn")
         # Reset the compaction watermark so a future turn starts fresh.
         self._compaction_watermark = 0
         # Reset per-turn compaction accounting; growth re-arms cleanup even
@@ -1463,6 +1466,7 @@ class Session:
             try:
                 service = self.get_durable_memory_service()
                 promoted = service.capture_task_entries(self)
+                service.maybe_expire(self)
                 seen_write_ids = {item.id for item in durable_writes}
                 durable_writes.extend(
                     item for item in promoted if item.id not in seen_write_ids
@@ -1771,6 +1775,9 @@ class Session:
                         )
                     except Exception:  # noqa: BLE001
                         pass
+                    from mu.trace import timing as _timing
+
+                    _turn_timing = _timing.finish_turn(self)
                     _em.turn_end(
                         {
                             "status": _summary.get("status", "unknown"),
@@ -1784,6 +1791,7 @@ class Session:
                             "memory": _summary.get("memory", {}),
                             "iters": _em.iter_count,
                             "efficiency": _eff,
+                            "timing": _turn_timing,
                         }
                     )
                     # Round-51 T2: terminal run record on every exit path

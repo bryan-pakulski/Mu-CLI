@@ -17,10 +17,9 @@ import { useConnectionStore } from '../../store/connection';
 import { forgetTranscripts } from '../../hooks/useChatSession';
 import { usePromptStore } from '../../store/prompts';
 import { useTheme } from '../../theme/ThemeContext';
-import { spacing } from '../../theme/tokens';
+import { radii, spacing } from '../../theme/tokens';
 import { IconButton } from '../../ui/Button';
-import { Chip } from '../../ui/Chip';
-import { ActionSheet, BoardSection, Row, type MenuItem } from '../../ui/Mu';
+import { ActionSheet, StatusSign, type MenuItem } from '../../ui/Mu';
 import { SlidePanel, type SlidePanelHandle } from '../SlidePanel';
 import { Button } from '../../ui/Button';
 import { Text } from '../../ui/Text';
@@ -94,10 +93,32 @@ function GroupHead({ group, open, onToggle }: { group: SessionGroup; open: boole
     <Pressable testID={`drawer-group-${group.key}`} accessibilityRole="button" accessibilityState={{ expanded: open }}
       accessibilityLabel={`${group.label}, ${group.families.length} session${group.families.length === 1 ? '' : 's'}`}
       onPress={onToggle} style={styles.groupHead}>
-      <Icon name={open ? 'chevron-down' : 'chevron-right'} size="sm" color={colors.ink3} />
-      <Text variant="label" style={{ flex: 1, color: colors.ink2 }}>{group.label}</Text>
-      <Text variant="caption" style={{ color: colors.ink3 }}>{String(group.families.length)}</Text>
+      <View style={styles.twisty}><Icon name={open ? 'chevron-down' : 'chevron-right'} size="sm" color={colors.ink3} /></View>
+      <Text variant="eyebrow" style={{ flex: 1, color: colors.ink3 }}>{group.label}</Text>
+      <Text variant="caption" numeric style={{ color: colors.ink3 }}>{String(group.families.length)}</Text>
     </Pressable>
+  );
+}
+
+/** One drawer line: fold arrow slot, status sign, name over a single line of detail. */
+function DrawerRow({ testID, status, title, sub, when, selected, thread, toggle, accessibilityLabel, onPress, onLongPress }: {
+  testID: string; status?: string; title: string; sub?: string; when?: string; selected?: boolean; thread?: boolean;
+  toggle?: React.ReactNode; accessibilityLabel: string; onPress: () => void; onLongPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View testID={testID} style={[styles.item, thread ? styles.itemThread : null, selected ? { backgroundColor: colors.sunken } : null]}>
+      <View style={styles.twisty}>{toggle}</View>
+      <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected: !!selected }}
+        onPress={onPress} onLongPress={onLongPress} style={styles.itemBody}>
+        <View style={styles.sign}>{status ? <StatusSign status={status} size={12} /> : null}</View>
+        <View style={styles.itemText}>
+          <Text variant="body" numberOfLines={1} style={{ color: colors.ink }}>{title}</Text>
+          {sub ? <Text variant="caption" numberOfLines={1} style={{ color: colors.ink3 }}>{sub}</Text> : null}
+        </View>
+        {when ? <Text variant="caption" numeric style={{ color: colors.ink3 }}>{when}</Text> : null}
+      </Pressable>
+    </View>
   );
 }
 
@@ -272,17 +293,20 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
     const waiting = sessionNeedsYou(session, active, needsYou);
     const threadsOpen = family.length > 0 && familyOpen(entry, activeSessionName, familyChoice);
     const toggle = family.length ? (
-      <IconButton icon={threadsOpen ? 'chevron-down' : 'chevron-right'} testID={`threads-toggle-${session.name}`}
-        label={`${threadsOpen ? 'Hide' : 'Show'} threads of ${session.name}`} onPress={() => toggleFamily(entry)} />
+      <Pressable testID={`threads-toggle-${session.name}`} accessibilityRole="button" accessibilityState={{ expanded: threadsOpen }}
+        accessibilityLabel={`${threadsOpen ? 'Hide' : 'Show'} threads of ${session.name}`}
+        onPress={() => toggleFamily(entry)} style={styles.twistyButton}>
+        <Icon name={threadsOpen ? 'chevron-down' : 'chevron-right'} size="sm" color={colors.ink3} />
+      </Pressable>
     ) : null;
+    // The group already says loaded or not; the detail line carries only what differs.
+    const state = waiting ? 'needs you' : session.is_busy ? 'working' : '';
     const rows = [
-      <Row key={session.name} testID={`session-${session.name}`} status={sessionSign(session, active, needsYou)}
-        title={session.name}
-        sub={switching === session.name ? 'Opening…' : [session.session_type || 'workspace', family.length ? `${family.length} thread${family.length === 1 ? '' : 's'}` : '', waiting ? 'needs you' : session.is_busy ? 'working' : session.is_loaded ? 'loaded' : ''].filter(Boolean).join(' · ')}
-        selected={active}
+      <DrawerRow key={session.name} testID={`session-${session.name}`} status={sessionSign(session, active, needsYou)}
+        title={session.name} toggle={toggle} selected={active}
+        sub={switching === session.name ? 'Opening…' : [session.session_type || 'workspace', family.length ? `${family.length} thread${family.length === 1 ? '' : 's'}` : '', state].filter(Boolean).join(' · ')}
         accessibilityLabel={`${session.name}${active ? ', open' : ''}${waiting ? ', needs you' : session.is_busy ? ', working' : ''}`}
-        onPress={() => void open(session.name)} onLongPress={() => sessionMenu(session)}
-        actions={active || toggle ? <View style={styles.rowActions}>{active ? <Chip variant="meta">open</Chip> : null}{toggle}</View> : undefined} />,
+        onPress={() => void open(session.name)} onLongPress={() => sessionMenu(session)} />,
     ];
     if (!threadsOpen) return rows;
     return [...rows, ...family.map(child => {
@@ -290,18 +314,15 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
       const open_ = child.name === activeSessionName;
       const childWaiting = sessionNeedsYou(child, open_, needsYou);
       const title = child.thread_title || child.name;
-      const state = roster ? roster.status.replace(/_/g, ' ') : childWaiting ? 'needs you' : child.is_busy ? 'working' : child.is_loaded ? 'loaded' : '';
+      const childState = roster ? roster.status.replace(/_/g, ' ') : childWaiting ? 'needs you' : child.is_busy ? 'working' : '';
       const unread = roster?.unread_count || 0;
       return (
-        <Row key={child.name} testID={`thread-${child.name}`} style={styles.thread}
+        <DrawerRow key={child.name} testID={`thread-${child.name}`} thread
           status={roster && !childWaiting ? threadSign(roster.status) : sessionSign(child, open_, needsYou)}
-          title={title}
-          sub={switching === child.name ? 'Opening…' : ['thread', state, roster?.current_goal].filter(Boolean).join(' · ')}
-          when={unread > 0 ? `${unread} new` : undefined}
-          selected={open_}
-          accessibilityLabel={`${title}, thread of ${session.name}${open_ ? ', open' : ''}${state ? `, ${state}` : ''}${unread ? `, ${unread} unread` : ''}`}
-          onPress={() => void open(child.name)} onLongPress={() => threadMenu(child)}
-          actions={open_ ? <Chip variant="meta">open</Chip> : undefined} />
+          title={title} selected={open_} when={unread > 0 ? `${unread} new` : undefined}
+          sub={switching === child.name ? 'Opening…' : [childState, roster?.current_goal].filter(Boolean).join(' · ')}
+          accessibilityLabel={`${title}, thread of ${session.name}${open_ ? ', open' : ''}${childState ? `, ${childState}` : ''}${unread ? `, ${unread} unread` : ''}`}
+          onPress={() => void open(child.name)} onLongPress={() => threadMenu(child)} />
       );
     })];
   };
@@ -317,21 +338,22 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
             </View>
             <ScrollView contentContainerStyle={styles.list}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}>
-              {/* Loaded sessions first, a divider, then the rest; each group and each session's threads fold. */}
-              <BoardSection title="Sessions" count={families.length} empty={loading ? undefined : error || 'No saved sessions'} testID="drawer-sessions"
-                right={<IconButton icon="plus" label="New session" onPress={() => setCreateSession(true)} />}>
-                {groups.flatMap((group, groupIndex) => {
-                  const groupOpen = !foldedGroups[group.key];
-                  const head = (
-                    <View key={`group-${group.key}`} style={groupIndex > 0 ? [styles.divider, { borderTopColor: colors.hairlineStrong }] : null}>
-                      <GroupHead group={group} open={groupOpen}
-                        onToggle={() => setFoldedGroups(current => ({ ...current, [group.key]: groupOpen }))} />
-                    </View>
-                  );
-                  return groupOpen ? [head, ...group.families.flatMap(familyRows)] : [head];
-                })}
-              </BoardSection>
+              {/* Loaded sessions first, a hairline, then the rest; each group and each session's threads fold. */}
+              {groups.map((group, groupIndex) => {
+                const groupOpen = !foldedGroups[group.key];
+                return (
+                  <View key={group.key} style={groupIndex > 0 ? [styles.divider, { borderTopColor: colors.hairline }] : null}>
+                    <GroupHead group={group} open={groupOpen}
+                      onToggle={() => setFoldedGroups(current => ({ ...current, [group.key]: groupOpen }))} />
+                    {groupOpen ? group.families.flatMap(familyRows) : null}
+                  </View>
+                );
+              })}
+              {!groups.length && !loading ? <Text variant="caption" style={[styles.empty, { color: colors.ink3 }]}>{error || 'No saved sessions'}</Text> : null}
               {error ? <Button variant="ghost" label="Retry" onPress={() => void load()} /> : null}
+              <View style={styles.footer}>
+                <Button variant="ghost" icon="plus" label="New session" onPress={() => setCreateSession(true)} testID="drawer-new-session" />
+              </View>
             </ScrollView>
           </View>
       </SlidePanel>
@@ -347,9 +369,17 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
 const styles = StyleSheet.create({
   drawer: { flex: 1, paddingTop: spacing.sm },
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.base, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
-  list: { padding: spacing.base, paddingBottom: spacing['2xl'] },
-  thread: { marginLeft: spacing.lg },
-  rowActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  groupHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 40, paddingHorizontal: spacing.xs },
-  divider: { marginTop: spacing.sm, paddingTop: spacing.xs, borderTopWidth: 1 },
+  list: { paddingHorizontal: spacing.sm, paddingTop: spacing.sm, paddingBottom: spacing['2xl'] },
+  groupHead: { flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingRight: spacing.sm },
+  divider: { marginTop: spacing.sm, paddingTop: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth },
+  // Threads indent one arrow slot, so their sign sits under the session's name.
+  item: { flexDirection: 'row', alignItems: 'center', borderRadius: radii.md },
+  itemThread: { paddingLeft: spacing.lg },
+  twisty: { width: 28, alignItems: 'center', justifyContent: 'center' },
+  twistyButton: { width: 28, height: 40, alignItems: 'center', justifyContent: 'center' },
+  itemBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingVertical: spacing.xs, paddingRight: spacing.sm },
+  itemText: { flex: 1, minWidth: 0 },
+  sign: { width: 14, alignItems: 'center' },
+  empty: { paddingVertical: spacing.sm, paddingHorizontal: spacing.sm },
+  footer: { marginTop: spacing.base, alignItems: 'flex-start' },
 });

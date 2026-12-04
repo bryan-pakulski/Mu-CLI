@@ -17,7 +17,7 @@ from mu.tools import tool
 
 logger = logging.getLogger("mucli")
 MAX_SUBAGENT_DEPTH = 2
-_DEFAULT_MAX_ITERATIONS = 60
+_DEFAULT_MAX_ITERATIONS = 150
 _MIN_MAX_ITERATIONS = 30
 _HANDOFF_MAX_ENTRIES = 8
 _HANDOFF_MINE_LIMIT = 6
@@ -94,7 +94,7 @@ Do not interact with the end user. {depth_rule}
 """
 
 
-def _build_system_prompt(task: str = "", remaining_depth: int = 0, max_iterations: int = 60, parent_findings: str = "", *, specialist: str = "general", depth: int | None = None) -> str:
+def _build_system_prompt(task: str = "", remaining_depth: int = 0, max_iterations: int = _DEFAULT_MAX_ITERATIONS, parent_findings: str = "", *, specialist: str = "general", depth: int | None = None) -> str:
     """Stable specialist persona. Mutable task/context deliberately stay out."""
     resolved_depth = int(depth if depth is not None else max(1, MAX_SUBAGENT_DEPTH - int(remaining_depth or 0)))
     remaining = max(0, MAX_SUBAGENT_DEPTH - resolved_depth)
@@ -172,7 +172,7 @@ def _tool_profile(parent, requested_tools, remaining_depth: int) -> list[str]:
         "title": {"type": "string", "description": "Short 2–5 word action label for the UI, such as 'Security audit' or 'API test review'. Never repeat the full task."},
         "specialist": {"type": "string", "description": "Optional stable specialist key; otherwise inferred from the task."},
         "tools": {"type": "array", "items": {"type": "string"}, "description": "Optional execution-tool whitelist."},
-        "max_iterations": {"type": "integer", "description": "Delegation iteration cap."},
+        "max_iterations": {"type": "integer", "description": "Delegation iteration cap (default 150, minimum 30). The only hard limit: there is no time limit by default."},
         "model": {"type": "string", "description": "Optional child model override."},
         "context": {"type": "string", "description": "Terse delegation-specific context; not added to the persistent persona."}
     }, "required": ["task"]},
@@ -307,7 +307,7 @@ def spawn_agent(args: Dict[str, Any], context) -> Dict[str, Any]:
     lifecycle = SubagentLifecycleManager(thresholds={
         "stuck_threshold": int(parent.variables.get("subagent_stuck_threshold", 3) or 3),
         "stall_threshold": int(parent.variables.get("subagent_stall_threshold", 5) or 5),
-        "max_runtime_seconds": int(parent.variables.get("subagent_max_runtime_seconds", 300) or 300),
+        "max_runtime_seconds": int(parent.variables.get("subagent_max_runtime_seconds", 0) or 0),
         "enabled": bool(parent.variables.get("subagent_lifecycle_enabled", True)),
     })
     child._subagent_lifecycle = lifecycle

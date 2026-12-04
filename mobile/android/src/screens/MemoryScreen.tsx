@@ -18,6 +18,7 @@ import {
   RecallReceipt,
   TurnAnalysis,
   memoryApi,
+  memoryFlags,
 } from '../api/memory';
 import { TurnAnalysisCard } from '../components/TurnAnalysisCard';
 import { sessionsApi } from '../api/sessions';
@@ -240,7 +241,7 @@ export function MemoryScreen() {
                 {(ledger?.memories || []).map(memory => (
                   <Row key={memory.id} testID={`memory-${memory.id}`} status={memory.pinned ? 'done' : memory.lifecycle === 'active' ? undefined : 'skipped'}
                     title={memory.statement} when={`recalled ${memory.recall_count || 0}`} onPress={() => void openMemory(memory)}
-                    sub={[memory.scope.type, memory.kind, memory.lifecycle, memory.pinned ? 'pinned' : '', `${memory.id.slice(0, 8)} · v${memory.version}`].filter(Boolean).join(' · ')} />
+                    sub={[memory.scope.type, memory.kind, memory.lifecycle, memory.pinned ? 'pinned' : '', ...memoryFlags(memory), `${memory.id.slice(0, 8)} · v${memory.version}`].filter(Boolean).join(' · ')} />
                 ))}
               </Rows>
             )}

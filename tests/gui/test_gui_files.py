@@ -84,6 +84,35 @@ def client(workspace):
     return TestClient(app), root, fc
 
 
+# A person at a paired device may open and edit files named like secrets; a request from this
+# machine with no device (possibly the agent's own shell) keeps the secret-path rules.
+def test_paired_device_edits_secret_named_files_but_loopback_does_not(workspace, tmp_path):
+    from mu.gui.devices import DeviceGate, DeviceStore
+
+    root, fc = workspace
+    (tmp_path / "ws" / ".env.example").write_text("API_URL=\n")
+    (tmp_path / "ws" / "server.pem").write_text("cert\n")
+    app = _make_app(files_mod.router, "/api/files", _fake_session(fc))
+    app.state.devices = DeviceStore(str(tmp_path / "devices.json"))
+    app.add_middleware(DeviceGate)
+    code = app.state.devices.start_pairing(created_by="127.0.0.1")["code"]
+    token = app.state.devices.pair(code, "Phone", client="192.168.1.20")[0]
+    phone = TestClient(app, client=("192.168.1.20", 50000), headers={"Authorization": f"Bearer {token}"})
+    local = TestClient(app)
+
+    for name in (".env.example", "server.pem"):
+        assert local.get("/api/files/read", params={"path": name}).status_code == 403
+        r = phone.get("/api/files/read", params={"path": name})
+        assert r.status_code == 200, r.text
+        assert r.json()["readonly"] is False
+    saved = phone.post("/api/files/save", json={"path": ".env.example", "content": "API_URL=x\n"})
+    assert saved.status_code == 200, saved.text
+    assert (tmp_path / "ws" / ".env.example").read_text() == "API_URL=x\n"
+    # Containment still holds for a paired device.
+    outside = phone.get("/api/files/read", params={"path": str(tmp_path / "devices.json")})
+    assert outside.status_code == 403
+
+
 # ---------------------------------------------------------------------------
 # tree
 # ---------------------------------------------------------------------------

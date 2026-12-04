@@ -277,6 +277,29 @@ VARIABLE_SCHEMA = {
         "type": bool,
         "default": True,
     },  # Automatic scoped recall from the cross-session SQLite Memory Ledger.
+    # Longest memory the model may save (one fact per memory). Longer saves are refused with a
+    # hint to shorten or split. 0 disables the limit. User edits keep the 8000-char floor.
+    "durable_memory_max_chars": {
+        "type": int,
+        "default": 600,
+    },
+    # Expiry by kind for the model's own unpinned memories (archived, restorable). A handoff
+    # expires after this many days or a day after it was first recalled; an observation after
+    # this many days unused. 0 turns the rule off. Decisions, findings and lessons never expire.
+    "durable_memory_handoff_days": {
+        "type": int,
+        "default": 7,
+    },
+    "durable_memory_observation_days": {
+        "type": int,
+        "default": 30,
+    },
+    # A project's core is its pinned memories, recalled every turn (like a CLAUDE.md). The model
+    # may pin at most this many per scope; people pin freely from Memory Center. 0 = no limit.
+    "durable_memory_core_max": {
+        "type": int,
+        "default": 12,
+    },
     "durable_memory_auto_capture": {
         "type": bool,
         "default": True,
@@ -763,11 +786,13 @@ VARIABLE_SCHEMA = {
         "type": int,
         "default": 5,
     },
-    # Hard runtime limit (seconds) before the lifecycle watchdog auto-kills
-    # a runaway sub-agent. The ONLY auto-kill path; stuck/stall are advisory.
+    # Optional wall-clock limit (seconds) after which the lifecycle watchdog
+    # stops a sub-agent. 0 (default) = no limit: like Claude Code and the
+    # OpenAI Agents SDK, a sub-agent is bounded by its iteration cap and
+    # context, not elapsed time; stuck/stall stay advisory for the parent.
     "subagent_max_runtime_seconds": {
         "type": int,
-        "default": 300,
+        "default": 0,
     },
     # Master switch for lifecycle signal tracking + stuck/stall detection.
     # When False, sub-agents still run async but no heuristics fire.

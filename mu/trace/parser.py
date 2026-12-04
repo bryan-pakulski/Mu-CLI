@@ -53,6 +53,7 @@ class TraceRun:
     requests: List[Dict[str, Any]] = field(default_factory=list)
     context_artifacts: List[Dict[str, Any]] = field(default_factory=list)
     context_collapses: List[Dict[str, Any]] = field(default_factory=list)
+    step_timings: List[Dict[str, Any]] = field(default_factory=list)
     turn_end: Optional[Dict[str, Any]] = None
     run_end: Optional[Dict[str, Any]] = None
     bytes: int = 0
@@ -87,6 +88,7 @@ _PARSE_CATEGORY_CAPS: Dict[str, Optional[int]] = {
     "requests": _DEFAULT_EVENT_CAP,
     "context_artifacts": _DEFAULT_EVENT_CAP,
     "context_collapses": _DEFAULT_EVENT_CAP,
+    "step_timings": _DEFAULT_EVENT_CAP,
 }
 
 
@@ -136,6 +138,8 @@ def parse_trace(path: str, *, max_events: Optional[int] = _DEFAULT_EVENT_CAP) ->
             lists["context_artifacts"].append(obj)
         elif t == "context_collapse":
             lists["context_collapses"].append(obj)
+        elif t == "step_timing":
+            lists["step_timings"].append(obj)
         elif t == "turn_end":
             run.turn_end = obj
             if not run.run_id:
@@ -148,6 +152,7 @@ def parse_trace(path: str, *, max_events: Optional[int] = _DEFAULT_EVENT_CAP) ->
     run.tools = lists["tools"]
     run.nudges = lists["nudges"]
     run.context_collapses = lists["context_collapses"]
+    run.step_timings = lists["step_timings"]
     run.compactions = lists["compactions"]
     run.requests = lists["requests"]
     run.context_artifacts = lists["context_artifacts"]
@@ -987,6 +992,35 @@ def _build_efficiency_summary(
     return out
 
 
+def timing_summary(run: TraceRun) -> Optional[Dict[str, Any]]:
+    """Where the run's time went, from ``step_timing`` records (see ``mu/trace/timing.py``).
+
+    ``phases_ms`` sums each step phase; ``turn`` is the last turn's ``turn_end.timing``
+    (which adds setup and end-of-turn work). None for traces written before timing existed.
+    """
+    steps = list(run.step_timings or [])
+    turn = (run.turn_end or {}).get("timing") if run.turn_end else None
+    if not steps and not turn:
+        return None
+    phases: Dict[str, int] = {}
+    for step in steps:
+        for name, value in (step.get("phases_ms") or {}).items():
+            phases[name] = phases.get(name, 0) + int(_num(value))
+    ttfts = sorted(int(_num(s["ttft_ms"])) for s in steps if s.get("ttft_ms") is not None)
+    wall = sum(int(_num(s.get("wall_ms"))) for s in steps)
+    return {
+        "steps": len(steps),
+        "wall_ms": wall,
+        "phases_ms": phases,
+        "ttft_ms": {"p50": ttfts[len(ttfts) // 2], "max": ttfts[-1]} if ttfts else None,
+        "generation_ms": sum(int(_num(s.get("generation_ms"))) for s in steps),
+        "retry_wait_ms": sum(int(_num(s.get("retry_wait_ms"))) for s in steps),
+        "tools_sum_ms": sum(int(_num(s.get("tools_sum_ms"))) for s in steps),
+        "waiting_ms": sum(int(_num(s.get("waiting_ms"))) for s in steps),
+        "turn": turn,
+    }
+
+
 def build_summary(run: TraceRun, series: Dict[str, Any]) -> Dict[str, Any]:
     """Overview cards: totals, peaks, counts by type — the at-a-glance read."""
     # Drift stats use only reliable readings — Ollama warm-cache iters
@@ -1078,6 +1112,7 @@ def build_summary(run: TraceRun, series: Dict[str, Any]) -> Dict[str, Any]:
         "subagent_iters": subagent_iters,
         "peak_context": int(peak_ctx),
         "peak_estimated": int(peak_est),
+        "timing": timing_summary(run),
         "peak_drift_abs": round(max((abs(d) for d in drift_pts), default=0.0), 2),
         "mean_drift": round(
             sum(drift_pts) / max(1, len(drift_pts)), 2

@@ -958,3 +958,64 @@ def test_trace_summary_exposes_cache_hit_ratio(tmp_path, monkeypatch):
     legacy = build_summary(run, build_series(run))
     assert legacy["cache_hit_ratio"] == round(2 / 3, 3)
     assert legacy["cache_hit_iters"] == 2
+
+
+def test_turn_timing_accounts_for_every_step_and_adds_up(session, tmp_path):
+    # Each step gets a step_timing record; the turn's phases cover its whole wall time, so
+    # nothing in a turn goes unaccounted.
+    from mu.trace.timing import STEP_PHASES, TURN_PHASES
+
+    session.send_message("do the thing")
+    recs = _read_trace(_trace_files(tmp_path)[0])
+
+    steps = [r for r in recs if r["type"] == "step_timing"]
+    assert [s["iter"] for s in steps] == [1, 2, 3]
+    for step in steps:
+        assert set(step["phases_ms"]) == set(STEP_PHASES)
+        assert abs(sum(step["phases_ms"].values()) - step["wall_ms"]) <= len(STEP_PHASES)
+        assert step["attempts"] == 1
+        assert step["ttft_ms"] is not None and step["ttft_ms"] <= step["phases_ms"]["api"]
+    assert [s["tool_count"] for s in steps] == [1, 1, 0]
+
+    timing = next(r for r in recs if r["type"] == "turn_end")["timing"]
+    assert set(timing["phases_ms"]) == set(TURN_PHASES)
+    assert timing["steps"] == 3
+    assert abs(sum(timing["phases_ms"].values()) - timing["wall_ms"]) <= len(TURN_PHASES)
+    assert timing["tools_sum_ms"] == sum(s["tools_sum_ms"] for s in steps)
+    assert timing["retry_wait_ms"] == 0 and timing["waiting_ms"] == 0
+
+
+def test_timing_separates_retry_waits_and_time_spent_waiting_on_people():
+    from types import SimpleNamespace
+
+    from mu.trace import timing
+
+    session = SimpleNamespace()
+    timing.begin_turn(session)
+    timing.begin_step(session, 1)
+    timing.mark(session, "api")
+    timing.attempt(session)
+    timing.retry_wait(session, 0.25)
+    timing.attempt(session)
+    timing.first_content(session)
+    timing.mark(session, "tools")
+    timing.tool(session, "ask_user_choice", 900)
+    timing.tool(session, "bash", 100)
+    summary = timing.finish_turn(session)
+    assert summary["retry_wait_ms"] == 250
+    assert summary["waiting_ms"] == 900 and summary["tools_sum_ms"] == 1000
+    assert summary["steps"] == 1
+    assert getattr(session, "_trace_timing") is None
+
+
+def test_trace_summary_reports_where_the_run_time_went(session, tmp_path):
+    from mu.trace import build_series, build_summary, parse_trace
+    from mu.trace.timing import STEP_PHASES
+
+    session.send_message("do the thing")
+    run = parse_trace(str(_trace_files(tmp_path)[0]))
+    timing = build_summary(run, build_series(run))["timing"]
+    assert timing["steps"] == 3
+    assert set(timing["phases_ms"]) == set(STEP_PHASES)
+    assert timing["turn"]["steps"] == 3
+    assert timing["tools_sum_ms"] == timing["turn"]["tools_sum_ms"]

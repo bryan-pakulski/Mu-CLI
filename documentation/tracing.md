@@ -162,13 +162,43 @@ Kinds: `empty_response`, `loop_watchdog`, `recoverage_stall`, `loop_detect`,
 trigger sites. `summarizer` is `mechanical` when the LLM summarizer fell back to
 the lossy per-part truncation path (a silent quality loss worth tracking).
 
+### `step_timing` (one per step: where that step's time went)
+```jsonc
+{ "type": "step_timing", "iter": 2, "wall_ms": 24310,
+  "phases_ms": { "prep": 410, "api": 20950, "response": 35,
+                 "approval": 0, "tools": 2880, "post": 35 },
+  "ttft_ms": 3120, "generation_ms": 17830,
+  "attempts": 1, "retry_wait_ms": 0,
+  "tool_count": 3, "tools_sum_ms": 4100, "waiting_ms": 0 }
+```
+Every moment of a step falls in exactly one phase, so `phases_ms` adds up to `wall_ms`.
+
+- `prep`: building context and the request before the provider call.
+- `api`: the provider call, including retries and their backoff waits.
+- `response`: parsing the reply.
+- `approval`: waiting on approval prompts.
+- `tools`: running the step's tool calls, measured as wall time.
+- `post`: work after the tools, before the next step.
+
+Other fields:
+- `ttft_ms`: time to the first content event (text, thinking or a tool call) on the attempt that succeeded.
+- `generation_ms`: `api` minus retry waits minus `ttft_ms`.
+- `tools_sum_ms`: the sum of each tool's own time. When it is larger than `phases_ms.tools`, tools overlapped.
+- `waiting_ms`: tool time spent waiting on a person or a peer (`ask_user_choice`, `raise_blocker`, `await_subagent`, `wait_for_thread_reply`).
+
 ### `turn_end` (one per turn; flushes and closes the file)
 ```jsonc
 { "type": "turn_end", "status": "completed",
   "total_in":…, "total_out":…, "total_cost":…,
   "tool_calls":…, "tool_results":…, "error": null,
-  "session_totals": {…}, "iters": 3 }
+  "session_totals": {…}, "iters": 3,
+  "timing": { "wall_ms":…, "steps": 3,
+              "phases_ms": { "setup":…, "prep":…, "api":…, "response":…,
+                             "approval":…, "tools":…, "post":…, "end_of_turn":… },
+              "ttft_ms": { "mean":…, "p50":…, "max":… },
+              "retry_wait_ms":…, "tools_sum_ms":…, "waiting_ms":… } }
 ```
+`timing.phases_ms` adds up to `timing.wall_ms`. It adds `setup` (before the first step) and `end_of_turn` (folding, memory promotion and saving after the last reply) to the step phases. `trace_summary` reports these totals under `timing`. Traces written before timing existed have no `step_timing` records, and their summary shows `timing: null`.
 
 ## Reading tokenizer drift
 

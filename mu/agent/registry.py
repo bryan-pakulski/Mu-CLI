@@ -344,11 +344,6 @@ class SubagentRegistry:
             if len("\n".join(lines + [line])) > max_chars:
                 break
             lines.append(line); delivered.append(int(item.get("mailbox_id") or 0))
-            if parent is not None and item.get("summary"):
-                try:
-                    parent.task_memory.save(content=f"Specialist {item.get('specialist')} ({item.get('task_id')}): {str(item.get('summary'))[:5000]}", tags=["subagent", str(item.get("task_id")), "mailbox"], source=f"subagent:{item.get('task_id')}", kind="finding", status="active")
-                except Exception:
-                    pass
         with self._lock:
             for item in self._mailbox:
                 if int(item.get("mailbox_id") or 0) in delivered:

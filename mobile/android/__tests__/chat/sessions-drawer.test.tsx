@@ -182,7 +182,9 @@ it('marks every session the server says is awaiting input, not only the open one
   ] });
   const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
   await waitFor(() => expect(ui.getByText('container · needs you')).toBeTruthy());
-  expect(ui.getByText('workspace · loaded')).toBeTruthy();
+  // "Loaded" is the group's heading, not repeated in each row.
+  expect(ui.getByText('workspace')).toBeTruthy();
+  expect(ui.queryByText('workspace · loaded')).toBeNull();
   expect(sessionSign({ is_busy: true, is_loaded: true, awaiting_input: true } as never, false, false)).toBe('waiting');
 });
 

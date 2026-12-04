@@ -141,3 +141,27 @@ def test_history_lookup_without_subagents_is_non_mutating(tmp_path):
     assert _subagent_history_anchors(str(session_dir), []) == ({}, {})
     assert not (session_dir / "subagents").exists()
 
+
+def test_paged_history_places_a_subagent_batch_once(tmp_path):
+    # The page edge splits an exchange: its user turn is on the older page, the spawn
+    # result on the newer one. Only the newer page shows the panel.
+    session_dir = tmp_path / "sessions" / "demo"
+    store = SubagentArtifactStore(str(session_dir))
+    _finish(store, "sa-split", "batch-split", title="Split review", parent_turn_index=0, started_at=1)
+    history = [
+        {"role": "user", "timeline_id": "turn-0", "parts": [{"type": "text", "text": "Review it"}]},
+        {"role": "assistant", "parts": [{"type": "text", "text": "Starting"}]},
+        {"role": "assistant", "parts": [{
+            "type": "tool_result",
+            "tool_name": "spawn_agent",
+            "tool_result": json.dumps({"data": {"task_id": "sa-split"}}),
+        }]},
+        {"role": "assistant", "parts": [{"type": "text", "text": "Done"}]},
+    ]
+    placed = []
+    for start, end in ((2, 4), (0, 2)):
+        exact, fallback = _subagent_history_anchors(str(session_dir), history, start_index=start, end_index=end)
+        placed += [(key, panel["batch_id"]) for key, panels in exact.items() for panel in panels]
+        placed += [(key, panel["batch_id"]) for key, panels in fallback.items() for panel in panels]
+    assert placed == [((2, 0), "batch-split")]
+

@@ -431,9 +431,13 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
           windowSize={9}
           removeClippedSubviews={false}
           contentContainerStyle={[styles.list, messages.length === 0 && !prompt ? styles.listEmpty : null]}
-          // Only while older messages load in above: during streaming it fought the follow-to-end
-          // scroll and re-anchored on every row measurement, which made the bottom jump.
-          maintainVisibleContentPosition={loadingOlder ? { minIndexForVisible: 0 } : undefined}
+          // Hold the visible rows in place whenever the reader is away from the end, so older
+          // messages prepended above don't move the view. Keyed to position, not to the load
+          // flag: the older rows and loadingOlder=false land in the same render, so a flag-keyed
+          // anchor was already off when the rows arrived, the list stayed at the top, and the
+          // next scroll event loaded again (endless jumping). At the end it stays off, so it
+          // never fights following new output.
+          maintainVisibleContentPosition={atEnd ? undefined : { minIndexForVisible: 0 }}
           keyboardShouldPersistTaps="always"
           keyboardDismissMode="none"
           onScroll={onScroll}

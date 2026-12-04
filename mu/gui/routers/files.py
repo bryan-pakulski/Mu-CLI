@@ -36,8 +36,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from mu.security.secret_paths import is_denied_path
 
 from ..deps import require_session
+from ..devices import request_device
 
 router = APIRouter()
+
+
+def _person_editing(request: Request) -> bool:
+    """A paired device (the app, or a paired browser) is a person at the editor, so it may open
+    files named like secrets. A request from this machine with no device may be the agent's own
+    shell calling the API, so it keeps the secret-path rules the agent's file tools have.
+    Containment and the workspace's ignore rules apply either way."""
+    return request_device(request) is not None
 
 # Soft caps so the editor never tries to slurp a binary blob or a log the
 # size of the session. The agent's read_file/get_chunk already handle huge
@@ -74,7 +83,7 @@ def _require_workspace(session) -> "Any":
 
 
 def _resolve_within(
-    raw_path: str, folder_context, *, allow_missing: bool = False
+    raw_path: str, folder_context, *, allow_missing: bool = False, allow_secrets: bool = False
 ) -> Tuple[str, str]:
     """Resolve ``raw_path`` to an absolute, in-workspace, non-secret path.
 
@@ -121,7 +130,7 @@ def _resolve_within(
         )
 
     # Secret-path denylist (resolves symlinks itself; pass abs path).
-    denied, reason = is_denied_path(real)
+    denied, reason = (False, None) if allow_secrets else is_denied_path(real)
     if denied:
         raise _PathError(
             f"Refused: {reason or 'secret path'}", status=403
@@ -208,7 +217,7 @@ async def get_tree(
     fc = _require_workspace(session)
 
     if path:
-        real, _root = _resolve_within(path, fc)
+        real, _root = _resolve_within(path, fc, allow_secrets=_person_editing(request))
         if not os.path.isdir(real):
             raise HTTPException(status_code=400, detail=f"not a directory: {real}")
         return {"path": real, "entries": _list_dir(fc, real, 0)}
@@ -248,7 +257,7 @@ async def read_file(
     """
     session = request.app.state.session_by_name()
     fc = _require_workspace(session)
-    real, _root = _resolve_within(path, fc)
+    real, _root = _resolve_within(path, fc, allow_secrets=_person_editing(request))
 
     if not os.path.exists(real):
         raise HTTPException(status_code=404, detail=f"not found: {real}")
@@ -352,7 +361,7 @@ async def save_file(
     # The save target may already exist (an edit) or be brand-new (a file
     # just created via /create then edited). allow_missing so a not-yet-
     # existing path is accepted, but containment + secret rules still apply.
-    real, _root = _resolve_within(raw_path, fc, allow_missing=True)
+    real, _root = _resolve_within(raw_path, fc, allow_missing=True, allow_secrets=_person_editing(request))
 
     if os.path.isdir(real):
         raise HTTPException(status_code=400, detail="path is a directory")
@@ -413,7 +422,7 @@ async def create_entry(
     if not raw_path:
         raise HTTPException(status_code=400, detail="path is required")
 
-    real, _root = _resolve_within(raw_path, fc, allow_missing=True)
+    real, _root = _resolve_within(raw_path, fc, allow_missing=True, allow_secrets=_person_editing(request))
     if os.path.exists(real):
         raise HTTPException(status_code=409, detail="already exists: " + real)
 
@@ -454,8 +463,8 @@ async def rename_entry(
     if not src or not dst:
         raise HTTPException(status_code=400, detail="'from' and 'to' are required")
 
-    src_real, _ = _resolve_within(src, fc)
-    dst_real, _ = _resolve_within(dst, fc, allow_missing=True)
+    src_real, _ = _resolve_within(src, fc, allow_secrets=_person_editing(request))
+    dst_real, _ = _resolve_within(dst, fc, allow_missing=True, allow_secrets=_person_editing(request))
     if not os.path.exists(src_real):
         raise HTTPException(status_code=404, detail="not found: " + src_real)
     if os.path.exists(dst_real):
@@ -496,7 +505,7 @@ async def delete_entry(
     """
     fc = _require_workspace(session)
 
-    real, _root = _resolve_within(path, fc)
+    real, _root = _resolve_within(path, fc, allow_secrets=_person_editing(request))
     if not os.path.exists(real):
         raise HTTPException(status_code=404, detail="not found: " + real)
 

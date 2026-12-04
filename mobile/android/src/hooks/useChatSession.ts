@@ -534,10 +534,22 @@ export function groupIntermediateTurns(
   previous: ChatMessage[] = messages,
 ): ChatMessage[] {
   const open = openStates([...previous, ...messages]);
-  const source = flattenCollapsedMessages(messages);
+  // Pages can overlap: one message (a card above all) is kept once, so list keys stay unique.
+  const seen = new Set<string>();
+  const source = flattenCollapsedMessages(messages).filter(message => {
+    if (seen.has(message.id)) return false;
+    seen.add(message.id);
+    return true;
+  });
   const grouped: ChatMessage[] = [];
   let index = 0;
-  while (index < source.length && source[index].role !== 'user') grouped.push(source[index++]);
+  while (index < source.length && source[index].role !== 'user') index += 1;
+  // A page can start mid-exchange, before its prompt has loaded: its tools still fold into an
+  // activity row (keyed on the first message), and join the real exchange once older history loads.
+  if (index > 0) {
+    const lead: ChatMessage = { id: `lead-${source[0].id}`, role: 'user', text: '' };
+    grouped.push(...layoutExchange(lead, source.slice(0, index), open));
+  }
   while (index < source.length) {
     const user = source[index];
     let next = index + 1;

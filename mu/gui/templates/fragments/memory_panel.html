@@ -87,6 +87,9 @@
                             <span class="w-chip" data-variant="meta" x-text="m.kind"></span>
                             <span class="w-chip" data-variant="meta" x-text="m.lifecycle"></span>
                             <span class="w-chip" data-tone="accent" x-show="m.pinned">Pinned</span>
+                            <span class="w-chip" data-tone="attention" x-show="m.health && m.health.expiring">Expiring</span>
+                            <span class="w-chip" data-variant="meta" x-show="m.health && m.health.never_used">Never used</span>
+                            <span class="w-chip" data-tone="attention" x-show="m.health && m.health.oversized">Oversized</span>
                         </div>
                         <div class="memory-ledger-statement" x-text="m.statement"></div>
                         <div class="memory-ledger-foot mono muted">

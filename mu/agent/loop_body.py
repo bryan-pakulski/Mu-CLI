@@ -39,6 +39,8 @@ import os
 import random
 import re
 import time
+
+from mu.trace import timing as _timing
 import traceback
 import uuid
 from collections import deque
@@ -338,6 +340,7 @@ def _fold_turn_context(session, turn_start_index, iteration) -> dict | None:
     kind ``turn_fold`` is recorded by ``edit_tool_results``. Best-effort:
     any failure is logged and swallowed — a fold must never break a turn.
     """
+    _timing.mark(session, "end_of_turn")
     try:
         from mu.session.context_maintenance import fold_completed_turn
 
@@ -537,6 +540,7 @@ def run_turn(session, text, *, origin="user"):
     session._verify_nudged = False
     session._turn_started_at = time.time()
     session._turn_api_seconds = 0.0
+    _timing.begin_turn(session)
     # One record per provider call (model, tokens, cost, context size): the turn's
     # stats summarise them for the per-turn model / context / cost analysis.
     session._turn_calls = []
@@ -1239,6 +1243,7 @@ def run_turn(session, text, *, origin="user"):
         iteration += 1
         session._trace_current_iter = iteration  # run tracer: compaction-kind iter
         _trace_iter_start = time.monotonic()  # run tracer: per-iter wall clock
+        _timing.begin_step(session, iteration)
         logger.debug(f"Agentic loop iteration {iteration}/{max_iterations}")
         # Periodic L2 progress checkpoint (Fix #9). On long turns that never
         # hit the compaction budget, conversation_summary stays frozen while
@@ -1606,6 +1611,7 @@ def run_turn(session, text, *, origin="user"):
                     f"Generating ({session.provider.model_name}) it {iteration}/{max_iterations}"
                     f" | {build_live_status_line(session)}"
                 )
+            _timing.mark(session, "api")
             _api_started = time.monotonic()
             if session.ui:
                 with session.ui.show_status(status_msg):
@@ -1627,6 +1633,7 @@ def run_turn(session, text, *, origin="user"):
                     turn_start_index=turn_start_index,
                 )
             _api_elapsed = time.monotonic() - _api_started
+            _timing.mark(session, "response")
             session._turn_api_seconds = float(getattr(session, "_turn_api_seconds", 0.0) or 0.0) + _api_elapsed
             _counts = session.session_manager.token_counts
             _counts["api_seconds"] = float(_counts.get("api_seconds", 0.0) or 0.0) + _api_elapsed
@@ -2294,6 +2301,7 @@ def run_turn(session, text, *, origin="user"):
                                     modification.modified_content,
                                 )
 
+            _timing.mark(session, "approval")
             # --- PHASE 1: approval + decision (serial, in input order) ----
             # Walk every tool call once. For each, record either an
             # `early_result` (denied / preview-failed / etc.) OR mark it
@@ -2420,6 +2428,7 @@ def run_turn(session, text, *, origin="user"):
                     ):
                         notify_auto_approval(session.ui, part.tool_name, part.tool_args)
 
+            _timing.mark(session, "tools")
             # --- PHASE 2: execute pending calls (parallel for safe tools, serial for others) ---
             exec_results: dict[int, Any] = {}
             # Fix #10: auto-recall tracker. Maps tool-call index → cache_key for
@@ -2619,6 +2628,7 @@ def run_turn(session, text, *, origin="user"):
                             )
                             exec_results[idx] = f"Error: {serial_exc}"
 
+            _timing.mark(session, "post")
             # --- PHASE 3: post-processing (serial, in input order) -----------
             collate_batch = _batch_needs_collation(session, tool_calls, exec_results, early_results)
             for i, part in enumerate(tool_calls):
@@ -3015,6 +3025,7 @@ def run_turn(session, text, *, origin="user"):
                         if _t_start is not None
                         else 0
                     )
+                    _timing.tool(session, part.tool_name, _lat)
                     _arg_fp = session._tool_call_fingerprint(
                         part.tool_name, part.tool_args
                     )

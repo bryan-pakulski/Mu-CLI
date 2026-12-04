@@ -97,6 +97,19 @@ export interface DurableMemory {
   last_recalled_at?: number | null;
   recall_count: number;
   etag: string;
+  /** Flags from the list endpoint: never recalled, archived soon by expiry, longer than a model memory. */
+  health?: { never_used: boolean; expires_at: number | null; expiring: boolean; oversized: boolean };
+}
+
+/** Short labels for a memory's health flags, in display order. */
+export function memoryFlags(memory: DurableMemory): string[] {
+  const health = memory.health;
+  if (!health) return [];
+  return [
+    health.expiring ? 'expiring' : '',
+    health.never_used ? 'never used' : '',
+    health.oversized ? 'oversized' : '',
+  ].filter(Boolean);
 }
 
 export interface DurableMemoryList {

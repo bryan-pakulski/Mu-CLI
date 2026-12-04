@@ -13,10 +13,10 @@ agentic loop (see ``loop_body._run_turn`` Phase 3). It tracks:
     ``subagent_stuck_threshold`` times in a row.
   * **stall** — the last ``subagent_stall_threshold`` calls produced no
     novel output (empty / error / an already-seen result fingerprint).
-  * **runtime** — a watchdog daemon that auto-kills a runaway child
-    after ``subagent_max_runtime_seconds``. This is the ONLY auto-kill
-    path; stuck/stall are advisory and surfaced to the parent via
-    ``poll_subagent`` so the orchestrator decides.
+  * **runtime** — an optional watchdog that stops the child after
+    ``subagent_max_runtime_seconds`` (0, the default, disables it). It is
+    the ONLY auto-kill path; the iteration cap bounds a child otherwise, and
+    stuck/stall are advisory, surfaced to the parent via ``poll_subagent``.
 
 Thread-safety: every state mutation takes ``self._lock``. The
 ``on_signal`` callback (wired by ``SubagentRegistry`` to push stuck/stall
@@ -48,7 +48,7 @@ class SubagentLifecycleManager:
         t = thresholds or {}
         self.stuck_threshold = max(1, int(t.get("stuck_threshold", 3) or 3))
         self.stall_threshold = max(1, int(t.get("stall_threshold", 5) or 5))
-        self.max_runtime_seconds = int(t.get("max_runtime_seconds", 300) or 300)
+        self.max_runtime_seconds = max(0, int(t.get("max_runtime_seconds", 0) or 0))
         self.enabled = bool(t.get("enabled", True))
 
         self._lock = threading.Lock()

@@ -30,3 +30,25 @@ it('settles a running tool nested in the activity row', () => {
   expect(settled[1].childTurns![0].tool!.status).toBe('done');
   expect(settled[1].collapseLive).toBe(false);
 });
+
+// History arrives in pages. A page can start mid-exchange (its prompt is on an older page) and
+// overlapping pages can repeat a card: tools still fold into one activity row, and every message
+// appears once so list keys stay unique.
+it('folds tools before the first prompt and keeps each message once', () => {
+  const grouped = groupIntermediateTurns([
+    msg('t1', 'tool', { tool: { id: 't1', name: 'bash', status: 'done' } }),
+    msg('v1', 'visualization'),
+    msg('t2', 'tool', { tool: { id: 't2', name: 'read_file', status: 'done' } }),
+    msg('a1', 'assistant', { text: 'done with that' }),
+    msg('v1', 'visualization'),
+    msg('u', 'user', { text: 'next' }),
+    msg('a2', 'assistant', { text: 'ok' }),
+  ]);
+  expect(grouped.map(m => m.role)).toEqual(['collapse', 'visualization', 'assistant', 'user', 'assistant']);
+  expect(grouped[0].childTurns!.map(m => m.id)).toEqual(['t1', 't2']);
+  const ids = grouped.map(m => m.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  // The lead row's id stays stable across re-grouping, so its open state survives.
+  const again = groupIntermediateTurns(grouped);
+  expect(again[0].id).toBe(grouped[0].id);
+});

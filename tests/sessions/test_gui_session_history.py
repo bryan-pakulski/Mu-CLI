@@ -169,6 +169,35 @@ def test_authoritative_history_pages_begin_at_user_checkpoints(
     ] == [4, 8, 12, 16, 20]
 
 
+def test_paged_history_places_a_visualization_once():
+    # The page edge splits an exchange: its user turn is on the older page, the publish
+    # call on the newer one. Only the newer page shows the card.
+    from mu.gui.routers.sessions import _visualization_registry_anchors
+
+    history = [
+        {"role": "user", "timeline_id": "turn-0", "parts": [{"type": "text", "text": "Chart it"}]},
+        {"role": "assistant", "parts": [{"type": "text", "text": "Working"}]},
+        {"role": "assistant", "parts": [{"type": "tool_call", "tool_name": "publish_visualization"}]},
+        {"role": "tool", "parts": [{"type": "tool_result", "tool_name": "publish_visualization"}]},
+        {"role": "assistant", "parts": [{"type": "text", "text": "Done"}]},
+    ]
+    visualization = {
+        "artifact_id": "viz-1",
+        "timeline_turn_id": "turn-0",
+        "timeline_history_index": 2,
+        "timeline_part_index": 0,
+        "created_at": 1,
+    }
+    placed = []
+    for start, end in ((2, 5), (0, 2)):
+        exact, fallback = _visualization_registry_anchors(
+            history, [visualization], start_index=start, end_index=end
+        )
+        placed += [("exact", key) for key in exact]
+        placed += [("fallback", key) for key in fallback if start <= key < end]
+    assert placed == [("exact", (2, 0))]
+
+
 def test_watcher_publishes_session_deleted_when_document_removed():
     """Round-27 F5: when the watched session.json vanishes, the watcher
     publishes session_deleted once and drops the tracker (no repeats)."""

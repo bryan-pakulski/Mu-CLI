@@ -382,3 +382,145 @@ def test_versioned_memory_api_uses_explicit_session_scope_and_etags(tmp_path):
     events = client.get("/api/v1/memory-events?session_name=api-a").json()["events"]
     assert events
     assert {event["memory_id"] for event in events} == {memory["id"]}
+
+
+def test_model_memories_hold_one_short_fact_but_user_edits_keep_the_wide_floor(tmp_path):
+    # A model save is one durable fact: oversized saves, narration and failure reports are
+    # refused with a reason; the person editing a memory is not held to the model's limit.
+    service = DurableMemoryService(SQLiteMemoryLedger(str(tmp_path / "memory.db")))
+    session = _session(tmp_path)
+    for statement in (
+        "x" * 601,
+        "I'll start by reading the config files and then check the tests.",
+        "Specialist general (sa-1a2b3c4d): Sub-agent failed after starting: busy.",
+        "Sub-agent failed after starting: This thread already has an active turn.",
+    ):
+        with pytest.raises(MemoryRejectedError):
+            service.remember(session, statement, actor="model")
+    item, created = service.remember(session, "Ruff is the linter for this repo.", actor="model")
+    assert created is True
+    long_user_text = "Release notes: " + "y" * 1500
+    user_item, _ = service.remember(session, long_user_text, actor="user")
+    assert user_item.statement == long_user_text
+    session.variables["durable_memory_max_chars"] = 0
+    unlimited, _ = service.remember(session, "z" * 2000, actor="model")
+    assert len(unlimited.statement) == 2000
+
+
+def test_model_restatement_revises_the_existing_memory_instead_of_adding(tmp_path):
+    # A near-copy of an active memory of the same kind and scope updates it in place (one record,
+    # a new revision); a different fact, another kind, or a user-written memory stays separate.
+    service = DurableMemoryService(SQLiteMemoryLedger(str(tmp_path / "memory.db")))
+    session = _session(tmp_path)
+    first, created = service.remember(
+        session, "GUI server listens on port 30311 bound to 0.0.0.0 for paired phones.",
+        kind="finding", actor="model",
+    )
+    merged, created_again = service.remember(
+        session, "GUI server listens on port 30311 bound to 0.0.0.0 for paired phones and browsers.",
+        kind="finding", actor="model",
+    )
+    assert created is True and created_again is False
+    assert merged.id == first.id and merged.version == 2
+    assert merged.statement.endswith("phones and browsers.")
+    other, other_created = service.remember(
+        session, "Android builds use make apk and output dist/mucli-mobile-<ver>.apk.",
+        kind="finding", actor="model",
+    )
+    assert other_created is True and other.id != first.id
+    decision, decision_created = service.remember(
+        session, "GUI server listens on port 30311 bound to 0.0.0.0 for paired phones and tablets.",
+        kind="decision", actor="model",
+    )
+    assert decision_created is True
+    mine, _ = service.remember(
+        session, "Use Ruff for linting the Python code in this repository today.",
+        actor="user", trust_origin="user_explicit",
+    )
+    restated, restated_created = service.remember(
+        session, "Use Ruff for linting the Python code in this repository.", actor="model",
+    )
+    assert restated_created is True and restated.id != mine.id
+    assert len(service.ledger.list(lifecycle="active")) == 5
+
+
+def test_model_memories_expire_by_kind_and_people_and_pins_are_untouched(tmp_path):
+    # Handoffs expire after a week or a day after first being read; observations after 30 days
+    # unused; decisions never. Pinned and person-written memories never expire. Archived, not lost.
+    service = DurableMemoryService(SQLiteMemoryLedger(str(tmp_path / "memory.db")))
+    session = _session(tmp_path)
+    day = 86400.0
+
+    def save(text, kind, **kw):
+        return service.remember(session, text, kind=kind, actor=kw.pop("actor", "model"), **kw)[0]
+
+    old_handoff = save("Next turn: rerun the Android jest suite after the drawer change.", "handoff")
+    read_handoff = save("Next turn: rebuild the APK with versionCode 49 and install it.", "handoff")
+    fresh_handoff = save("Next turn: restart the GUI server once the session is idle.", "handoff")
+    old_note = save("The trace directory held forty runs on the first of December.", "observation")
+    decision = save("Sub-agents have no wall-clock limit; iterations bound them.", "decision")
+    pinned = save("The phone reaches the GUI over the LAN on port 30311.", "observation", pinned=True)
+    mine = save("I prefer plain bullets over tables in status reports.", "observation",
+                actor="user", trust_origin="user_explicit")
+    now = old_handoff.created_at + 40 * day
+    with service.ledger._write() as connection:
+        connection.execute("UPDATE memories SET created_at=?", (now - 40 * day,))
+        connection.execute("UPDATE memories SET created_at=? WHERE id=?", (now - 2 * day, read_handoff.id))
+        connection.execute("UPDATE memories SET last_recalled_at=? WHERE id=?", (now - 1.5 * day, read_handoff.id))
+        connection.execute("UPDATE memories SET created_at=? WHERE id=?", (now - 2 * day, fresh_handoff.id))
+
+    expired = {item.id for item in service.expire(now=now)}
+    assert expired == {old_handoff.id, read_handoff.id, old_note.id}
+    for item in (fresh_handoff, decision, pinned, mine):
+        assert service.ledger.get(item.id).lifecycle == "active"
+    assert service.ledger.get(old_note.id).lifecycle == "archived"
+    assert service.expire(now=now, handoff_days=0, observation_days=0) == []
+
+
+def test_model_pins_stop_at_the_project_core_limit(tmp_path):
+    # Pinned memories are a project's core, recalled every turn; the model may not grow it past
+    # the limit, while unpinning frees a slot.
+    from mu.tools.memory.handlers import manage_durable_memory
+
+    service = DurableMemoryService(SQLiteMemoryLedger(tmp_path / "memory.db"))
+    session = _session(_git_repo(tmp_path / "core-repo"), "core-session")
+    session.get_durable_memory_service = lambda: service
+    session.variables["durable_memory_core_max"] = 2
+    context = SimpleNamespace(session=session)
+    facts = [
+        "The API server lives in services/api and uses FastAPI.",
+        "Database migrations are managed with Alembic in db/migrations.",
+        "Frontend builds use Vite with the config in web/vite.config.ts.",
+    ]
+    items = [service.remember(session, fact, kind="finding", scope="repository", actor="model")[0] for fact in facts]
+    for item in items[:2]:
+        manage_durable_memory({"memory_id": item.id, "action": "pin"}, context)
+        assert service.ledger.get(item.id).pinned is True
+    refused = manage_durable_memory({"memory_id": items[2].id, "action": "pin"}, context)
+    assert refused.startswith("Not pinned")
+    assert service.ledger.get(items[2].id).pinned is False
+    manage_durable_memory({"memory_id": items[0].id, "action": "unpin"}, context)
+    manage_durable_memory({"memory_id": items[2].id, "action": "pin"}, context)
+    assert service.ledger.get(items[2].id).pinned is True
+
+
+def test_memory_health_flags_match_the_expiry_rules(tmp_path):
+    # Memory Center flags what expire() will act on: a handoff a day after it is read, an unused
+    # observation, and memories longer than a model may write. Pinned memories never expire.
+    service = DurableMemoryService(SQLiteMemoryLedger(str(tmp_path / "memory.db")))
+    session = _session(tmp_path)
+    handoff, _ = service.remember(session, "Resume the cache work in loop_body next turn.", kind="handoff", actor="model")
+    note, _ = service.remember(session, "The nightly build runs at 02:00 on the CI runner.", kind="observation", actor="model")
+    now = handoff.created_at
+    health = service.health(handoff, session, now=now)
+    assert health["never_used"] is True and health["oversized"] is False
+    assert health["expires_at"] == handoff.created_at + 7 * 86400 and health["expiring"] is False
+    assert service.health(handoff, session, now=now + 6 * 86400)["expiring"] is True
+    assert service.health(note, session, now=now)["expires_at"] == note.created_at + 30 * 86400
+    pinned = service.ledger.action(note.id, "pin", actor="user", expected_version=note.version)
+    assert service.health(pinned, session, now=now)["expires_at"] is None
+    session.variables["durable_memory_max_chars"] = 20
+    assert service.health(handoff, session, now=now)["oversized"] is True
+    # expire() archives exactly what health() said would expire.
+    expired = service.expire(now=now + 8 * 86400)
+    assert [item.id for item in expired] == [handoff.id]

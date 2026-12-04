@@ -492,6 +492,15 @@ def manage_durable_memory(args: Dict[str, Any], context) -> str:
         item = service.get_for_session(session, memory_ref)
         if item is None:
             return f"Durable memory {memory_ref!r} was not found in active scopes."
+        if action == "pin" and not item.pinned:
+            limit = int(getattr(session, "variables", {}).get("durable_memory_core_max", 12) or 0)
+            core = service.core_for_scope(item.scope_type, item.scope_key)
+            if limit > 0 and len(core) >= limit:
+                return (
+                    f"Not pinned: the {item.scope_label} core already holds {len(core)} pinned "
+                    f"memories (limit {limit}). Unpin or merge one first; pinned memories are "
+                    "recalled every turn, so the core stays small."
+                )
         item = service.ledger.action(
             item.id,
             ledger_action,

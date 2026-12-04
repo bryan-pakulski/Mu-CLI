@@ -59,7 +59,7 @@ async def list_memories(
         offset=offset,
     )
     return {
-        "memories": [item.to_dict() for item in items],
+        "memories": [{**item.to_dict(), "health": service.health(item, session)} for item in items],
         "stats": service.stats_for_session(session),
         "query": q,
         "limit": limit,

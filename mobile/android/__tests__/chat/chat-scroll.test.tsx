@@ -107,6 +107,27 @@ it('stays where the user left it above the bottom, and resumes once they return 
   expect(scrollToEnd).toHaveBeenCalled();
 });
 
+// Older messages are prepended while the reader is up the list. The list must hold the rows in
+// view whenever it is away from the end (not only while a load is flagged, which had already
+// cleared by the render that delivered the rows), and never at the end, where it would fight
+// following new output.
+it('anchors visible rows whenever the reader is away from the end', async () => {
+  mockStreaming = false;
+  const list = await settledChat();
+  expect(list.props.maintainVisibleContentPosition).toBeUndefined();
+  fireEvent(list, 'scrollBeginDrag', scrollEvent(2000, 200));
+  fireEvent(list, 'scroll', scrollEvent(2000, 200));
+  fireEvent(list, 'scrollEndDrag', scrollEvent(2000, 200, 0));
+  // (VirtualizedList offsets the index by the header row, so only presence is meaningful.)
+  expect(list.props.maintainVisibleContentPosition).toBeDefined();
+  // Back at the end: no anchor, so following new output isn't fought.
+  fireEvent(list, 'scrollBeginDrag', scrollEvent(2000, 1200));
+  fireEvent(list, 'scroll', scrollEvent(2000, 1200));
+  fireEvent(list, 'scrollEndDrag', scrollEvent(2000, 1200, 0));
+  expect(list.props.maintainVisibleContentPosition).toBeUndefined();
+  mockStreaming = true;
+});
+
 it('does not move the list when content shrinks', async () => {
   const list = await settledChat();
   await grow(list, 1800);

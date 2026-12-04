@@ -629,3 +629,83 @@ def test_new_specialist_does_not_load_the_old_shared_subagent_session(tmp_path, 
         assert Path(old_path).read_bytes() == before
     finally:
         registry.shutdown()
+
+
+# ------------------------------------------------------------ sub-agent limits
+
+
+class _FakeChild:
+    _subagent_cancelled = False
+    _subagent_kill_reason = ""
+
+
+def _watchdog_threads():
+    import threading
+    return [t for t in threading.enumerate() if t.name == "subagent-watchdog" and t.is_alive()]
+
+
+def test_subagent_has_no_time_limit_by_default():
+    """Like Claude Code and the OpenAI Agents SDK, a sub-agent is bounded by its
+    iteration cap and context, not elapsed time: no watchdog runs by default."""
+    from mu.agent.lifecycle import SubagentLifecycleManager
+    from utils.config import DEFAULT_VARIABLES
+
+    assert DEFAULT_VARIABLES["subagent_max_runtime_seconds"] == 0
+    before = len(_watchdog_threads())
+    child = _FakeChild()
+    lifecycle = SubagentLifecycleManager(thresholds={
+        "max_runtime_seconds": DEFAULT_VARIABLES["subagent_max_runtime_seconds"],
+    })
+    lifecycle.start_watchdog(child)
+    time.sleep(0.2)
+    assert len(_watchdog_threads()) == before
+    assert child._subagent_cancelled is False
+
+
+def test_an_explicit_time_limit_still_stops_a_subagent():
+    from mu.agent.lifecycle import SubagentLifecycleManager
+
+    child = _FakeChild()
+    lifecycle = SubagentLifecycleManager(thresholds={"max_runtime_seconds": 1})
+    lifecycle.start_watchdog(child)
+    deadline = time.monotonic() + 5
+    while not child._subagent_cancelled and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert child._subagent_cancelled is True
+    assert child._subagent_kill_reason == "runtime_exceeded"
+
+
+def test_spawn_defaults_to_150_iterations(tmp_path, monkeypatch):
+    provider = _ScriptedProvider(responses=[
+        ProviderResponse(text="done", parts=[MessagePart(type="text", text="done")]),
+    ])
+    parent = _build_parent(tmp_path, provider, monkeypatch)
+    result = execute("spawn_agent", {"task": "summarise the readme"}, _ctx_for(parent))
+    assert result["ok"] is True
+    snap = _poll_until(parent, result["data"]["task_id"])
+    assert snap["status"] == "done"
+    assert snap["max_iter"] == 150
+    # A smaller request is raised to the floor of 30.
+    provider2 = _ScriptedProvider(responses=[
+        ProviderResponse(text="done", parts=[MessagePart(type="text", text="done")]),
+    ])
+    parent2 = _build_parent(tmp_path / "two", provider2, monkeypatch)
+    small = execute("spawn_agent", {"task": "summarise the readme", "max_iterations": 5}, _ctx_for(parent2))
+    assert _poll_until(parent2, small["data"]["task_id"])["max_iter"] == 30
+
+
+def test_subagent_reports_are_delivered_but_not_saved_as_memories():
+    # Reports already live in the sub-agent's durable results; copying them into memory only
+    # filled the ledger with multi-page narration.
+    from types import SimpleNamespace
+
+    from mu.agent.registry import SubagentRegistry
+
+    saved = []
+    parent = SimpleNamespace(task_memory=SimpleNamespace(save=lambda **kw: saved.append(kw)))
+    registry = SubagentRegistry()
+    registry._queue_mailbox_event({"kind": "completion", "task_id": "sa-1", "specialist": "general",
+                                   "summary": "I'll start by reading the files. Found the bug in x.py."})
+    block = registry.context_block(parent)
+    assert "Found the bug in x.py" in block
+    assert saved == []

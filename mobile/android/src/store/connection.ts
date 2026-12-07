@@ -17,8 +17,35 @@ let reconnectInFlight: Promise<void> | null = null;
 let storageWriteQueue: Promise<void> = Promise.resolve();
 let queueReplayInFlight: Promise<ReplayOutcome> | null = null;
 
+/** A saved mucli server this phone can switch to. */
+export interface ConnectionProfile {
+  id: string;
+  name: string;
+  url: string;
+}
+
+/** Default profile name: the host and port of the address. */
+export function profileNameFor(url: string): string {
+  return normalizeBase(url).replace(/^https?:\/\//, '');
+}
+
+function makeProfileId(): string {
+  return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function isProfile(value: unknown): value is ConnectionProfile {
+  const p = value as Partial<ConnectionProfile> | null;
+  return !!p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.url === 'string';
+}
+
 export interface ConnectionState {
   baseUrl: string;
+  /** Saved servers; the one whose url equals baseUrl is the active profile. */
+  profiles: ConnectionProfile[];
+  /** Add (or rename, when the address is already saved) a server profile. Returns it. */
+  saveProfile: (url: string, name?: string) => ConnectionProfile;
+  renameProfile: (id: string, name: string) => void;
+  removeProfile: (id: string) => void;
   activeSessionName: string | null;
   activeProvider: string | null;
   activeModel: string | null;
@@ -145,6 +172,7 @@ export async function queueIfOffline(
 
 export const useConnectionStore = create<ConnectionState>((set, get) => ({
   baseUrl: 'http://192.168.20.14:30311',
+  profiles: [],
   activeSessionName: null,
   activeProvider: null,
   activeModel: null,
@@ -167,8 +195,40 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
 
   setBaseUrl: (url: string) => {
     const base = normalizeBase(url);
+    const changed = base !== get().baseUrl;
     set({ baseUrl: base, pairingRequired: false });
     void loadToken(base);
+    // Sessions belong to a server: a new server starts unselected and picks its own current one.
+    if (changed) get().setActiveSession(null);
+    else get().saveToStorage();
+  },
+
+  saveProfile: (url: string, name?: string) => {
+    const base = normalizeBase(url);
+    const label = (name || '').trim();
+    const existing = get().profiles.find(p => p.url === base);
+    if (existing) {
+      if (!label || label === existing.name) return existing;
+      const renamed = { ...existing, name: label };
+      set({ profiles: get().profiles.map(p => (p.id === existing.id ? renamed : p)) });
+      get().saveToStorage();
+      return renamed;
+    }
+    const profile = { id: makeProfileId(), name: label || profileNameFor(base), url: base };
+    set({ profiles: [...get().profiles, profile] });
+    get().saveToStorage();
+    return profile;
+  },
+
+  renameProfile: (id: string, name: string) => {
+    const label = name.trim();
+    if (!label) return;
+    set({ profiles: get().profiles.map(p => (p.id === id ? { ...p, name: label } : p)) });
+    get().saveToStorage();
+  },
+
+  removeProfile: (id: string) => {
+    set({ profiles: get().profiles.filter(p => p.id !== id) });
     get().saveToStorage();
   },
 
@@ -236,8 +296,13 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        const baseUrl = parsed.baseUrl && !parsed.baseUrl.includes('localhost') ? parsed.baseUrl : 'http://192.168.20.14:30311';
+        const profiles: ConnectionProfile[] = Array.isArray(parsed.profiles) ? parsed.profiles.filter(isProfile) : [];
+        // The address saved before profiles existed becomes the first profile.
+        if (!profiles.length && parsed.baseUrl) profiles.push({ id: makeProfileId(), name: profileNameFor(baseUrl), url: normalizeBase(baseUrl) });
         set({
-          baseUrl: (parsed.baseUrl && !parsed.baseUrl.includes('localhost') ? parsed.baseUrl : 'http://192.168.20.14:30311'),
+          baseUrl,
+          profiles,
           activeSessionName: parsed.activeSessionName || null,
           activeProvider: parsed.activeProvider || null,
           activeModel: parsed.activeModel || null,
@@ -261,6 +326,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
     // (PromptHost etc.) before any probe succeeded.
     const snapshot = JSON.stringify({
       baseUrl: state.baseUrl,
+      profiles: state.profiles,
       activeSessionName: state.activeSessionName,
       activeProvider: state.activeProvider,
       activeModel: state.activeModel,

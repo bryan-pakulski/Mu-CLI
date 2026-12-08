@@ -21,6 +21,7 @@ import tempfile
 from typing import Any, Dict
 
 from mu.tools import tool
+from mu.tools import _confined_io
 from mu.tools._bounds import check_bounds as _check_bounds
 from mu.tools._bounds import resolve_tool_path as _resolve_path
 from mu.tools.capabilities import session_type_from_context
@@ -43,11 +44,7 @@ def write_file(
         return f"Error: Access denied or path ignored. '{filename}'"
 
     try:
-        dirname = os.path.dirname(filename)
-        if dirname:
-            os.makedirs(dirname, exist_ok=True)
-        with open(filename, "w", encoding="utf-8") as f:
-            f.write(content)
+        _confined_io.write_text(filename, content, folder_context, session_type)
         if folder_context and hasattr(folder_context, "track_file"):
             folder_context.track_file(filename)
         return f"Successfully wrote to {filename}"
@@ -210,27 +207,30 @@ def apply_diff(filename: str, diff: str, folder_context, *, session_type: str = 
 
     try:
         diff = _sanitize_diff(diff, filename)
-
-        with tempfile.NamedTemporaryFile(mode="w", delete=False) as tmp_diff:
-            tmp_diff.write(diff)
-            tmp_diff_path = tmp_diff.name
-
-        try:
-            result = subprocess.run(
-                ["patch", "-u", "-l", "-F3", filename, "-i", tmp_diff_path],
-                capture_output=True,
-                text=True,
-            )
-        except FileNotFoundError:
-            logger.error("apply_diff: 'patch' utility not found.")
-            return "Error: 'patch' utility not found on system. Please install it to apply diffs."
-        finally:
-            # Temp cleanup in finally (codex round-8 F6): exceptions
-            # previously leaked the temp diff (patch content) in /tmp.
+        original = _confined_io.read_bytes(filename, folder_context, session_type)
+        # patch(1) works on a private temp copy; only the confined write touches
+        # the real file, so patch never follows a link out of the session roots.
+        with tempfile.TemporaryDirectory(prefix="mu-diff-") as scratch:
+            target = os.path.join(scratch, "target")
+            diff_path = os.path.join(scratch, "change.diff")
+            with open(target, "wb") as handle:
+                handle.write(original)
+            with open(diff_path, "w", encoding="utf-8") as handle:
+                handle.write(diff)
             try:
-                os.unlink(tmp_diff_path)
-            except OSError:
-                pass
+                result = subprocess.run(
+                    ["patch", "-u", "-l", "-F3", "--no-backup-if-mismatch", target, "-i", diff_path],
+                    capture_output=True,
+                    text=True,
+                    cwd=scratch,
+                )
+            except FileNotFoundError:
+                logger.error("apply_diff: 'patch' utility not found.")
+                return "Error: 'patch' utility not found on system. Please install it to apply diffs."
+            if result.returncode == 0:
+                with open(target, "rb") as handle:
+                    patched = handle.read()
+                _confined_io.write_bytes(filename, patched, folder_context, session_type)
     except Exception as e:
         logger.error(f"apply_diff: Exception for {filename}: {e}")
         return f"Error applying diff: {e}"
@@ -326,33 +326,30 @@ def search_and_replace_file(
             {"success": False, "error": f"File '{filename}' does not exist"}
         )
 
-    try:
-        with open(filename, "rb") as f:
-            chunk = f.read(8192)
-            if b"\x00" in chunk:
-                return json.dumps(
-                    {
-                        "success": False,
-                        "error": (
-                            f"File '{filename}' appears to be binary. "
-                            "Search and replace not supported."
-                        ),
-                    }
-                )
-    except Exception as e:
-        return json.dumps({"success": False, "error": f"Error reading file: {str(e)}"})
-
     # Capture identity before read; re-check before write so a concurrent
     # modification between read and write is not silently lost.
     try:
-        _stat_before = os.stat(filename)
+        _stat_before = _confined_io.stat(filename, folder_context, session_type)
         _mtime_before = _stat_before.st_mtime_ns
         _size_before = _stat_before.st_size
     except OSError as e:
         return json.dumps({"success": False, "error": f"Error statting file: {str(e)}"})
     try:
-        with open(filename, "r", encoding="utf-8") as f:
-            content = f.read()
+        raw = _confined_io.read_bytes(filename, folder_context, session_type)
+    except Exception as e:
+        return json.dumps({"success": False, "error": f"Error reading file: {str(e)}"})
+    if b"\x00" in raw[:8192]:
+        return json.dumps(
+            {
+                "success": False,
+                "error": (
+                    f"File '{filename}' appears to be binary. "
+                    "Search and replace not supported."
+                ),
+            }
+        )
+    try:
+        content = raw.decode("utf-8")
     except UnicodeDecodeError:
         return json.dumps(
             {"success": False, "error": f"File '{filename}' is not UTF-8 encoded"}
@@ -488,7 +485,7 @@ def search_and_replace_file(
     # Concurrent-edit guard: if the file changed since our read, refuse
     # instead of silently clobbering the interleaved modification.
     try:
-        _stat_now = os.stat(filename)
+        _stat_now = _confined_io.stat(filename, folder_context, session_type)
         if (
             _stat_now.st_mtime_ns != _mtime_before
             or _stat_now.st_size != _size_before
@@ -507,8 +504,7 @@ def search_and_replace_file(
         return json.dumps({"success": False, "error": f"Error statting file: {str(e)}"})
 
     try:
-        with open(filename, "w", encoding="utf-8") as f:
-            f.write(new_content)
+        _confined_io.write_text(filename, new_content, folder_context, session_type)
         if folder_context and hasattr(folder_context, "track_file"):
             folder_context.track_file(filename)
         return json.dumps(

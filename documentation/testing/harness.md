@@ -2,7 +2,7 @@
 
 mucli's tests validate the product's core requirements. They are grouped by pillar, one folder each, and every test exercises behaviour. This page lists what each pillar must prove and the files that prove it. AGENTS.md has the rules in short.
 
-**Size:** 1,688 tests in 124 files, plus 59 node tests in `tests/gui/frontend/`. A full run takes about 7 minutes: ~6.1 min is the Docker suites, the rest ~85 s.
+**Size:** 2,016 tests in 170 files, plus the node tests in `tests/gui/frontend/`. A full run takes about 11 minutes: ~6 min is the Docker suites. That is longer than a 600 s check limit, so run it with a longer timeout (for example `timeout 1500 python3 -m pytest tests/ -q`).
 
 ```bash
 python3 -m pytest tests/ -q                 # everything (Docker required)
@@ -112,6 +112,7 @@ Must prove:
 
 | File | Tests | Time | What it covers |
 |---|---|---|---|
+| `test_chat_scratch.py` | 6 | 0.2 s | Chat scratch: tools, script run, escapes and quota refused, deleted with the session |
 | `test_durable_memory.py` | 12 | 0.2 s | Cross-session Memory Ledger: persistence, scope, audit and UX contracts |
 | `test_gui_session_history.py` | 6 | 0.0 s |  |
 | `test_mode_state.py` | 4 | 0.2 s | Mode state is typed, session-owned and persisted with the session |
@@ -138,9 +139,21 @@ Must prove:
 - Mode checks (`run_check`) refuse plan mode and secret commands, use no login shell and a scrubbed environment, time out and keep full output out of context
 - Work items keep one item in progress and need passing evidence for done in loop mode
 - `browser_snapshot` reaches localhost only inside a sandbox (container worker, job stage); private and metadata addresses never; steps only on local pages
+- Chat and workspace sessions reach only their roots: `openat2` confinement, credential dirs hidden, fail closed without kernel support ([sandbox.md](../sandbox.md))
+- Session shells run in bwrap: no host files outside binds, no provider keys, secrets masked; missing bwrap/userns/seccomp fails closed
+- Sandbox network reaches the internet only: host loopback, LAN, private, CGNAT and metadata ranges are unreachable
+- Opt-ins and grants are operator-only, never self-approved under YOLO, always expire, and never expose private SSH keys; Mu's port is read-only through the restricted listener
 
 | File | Tests | Time | What it covers |
 |---|---|---|---|
+| `test_sandbox_safe_fs.py` | 12 | 0.1 s | `openat2` confinement: escapes, swapped links, atomic writes, quotas, rename/rmdir |
+| `test_sandbox_runner.py` | 17 | 2 s | bwrap runner: hidden host, read-only system, clean env, masks, limits, fail closed |
+| `test_session_roots.py` | 10 | 0.1 s | Closed path rules for chat and workspace; credential dirs; `read_document` |
+| `test_sandbox_health.py` | 5 | 0.2 s | Health checks and the capabilities they gate |
+| `test_workspace_bash_sandbox.py` | 8 | 3 s | Workspace shell and codex in the sandbox; container shells unwrapped |
+| `test_sandbox_profile_optins.py` | 9 | 0.5 s | Standing opt-ins: applied, validated, unreachable by tools |
+| `test_sandbox_grants.py` | 8 | 4 s | Access grants: apply, expire, revoke, kill dependents, operator-only, no private keys |
+| `test_sandbox_network.py` | 4 | 5 s | Egress only; private ranges blocked; port grants; Mu port read-only |
 | `test_bash_secret_guard.py` | 27 | 0.0 s | Unit tests for the bash secret-guard pre_tool hook |
 | `test_batch_tool.py` | 8 | 0.0 s |  |
 | `test_envelope_hints_retry.py` | 21 | 0.0 s | Tests for the hint + retryable envelope extensions and the session-level |
@@ -289,6 +302,9 @@ Must prove:
 
 | File | Tests | Time | What it covers |
 |---|---|---|---|
+| `test_sandbox_health_gui.py` | 3 | 0.3 s | Sandbox health and opt-ins over REST and SSE |
+| `test_sandbox_grants_gui.py` | 4 | 0.3 s | Grants: approve, narrow, deny, revoke; CSRF; SSE |
+| `test_sandbox_principal.py` | 3 | 0.2 s | Sandbox-tagged requests need a live grant and stay read-only |
 | `test_device_pairing.py` | 26 | 3.4 s | Device pairing: the store, lockouts, the gate, browser pairing page and cookie, CSRF, revocation |
 | `test_gui_files.py` | 27 | 0.3 s | Workspace panel file explorer + editor backend (`/api/files`) |
 | `test_gui_workspace_code.py` | 16 | 1.6 s | Workspace panel: git changes, one file's diff (changed files only), history, commit detail, `@commit:` chat refs, notes, feature board (`/api/code`) |
@@ -324,6 +340,8 @@ Must prove:
 
 | File | Tests | Time | What it covers |
 |---|---|---|---|
+| `test_sandbox_health_command.py` | 4 | 0.2 s | `/sandbox health [run]` |
+| `test_grants_command.py` | 5 | 0.1 s | `/grants` list, approve, deny, revoke |
 | `test_editor.py` | 19 | 0.4 s | Editor integration contracts: context safety, provider isolation, and transport |
 | `test_jobs_tui.py` | 37 | 2.1 s | Terminal job dashboard (/jobs): render snapshots, breakpoints, key → command mapping |
 | `test_markup_safety.py` | 11 | 0.0 s | Rich markup is only interpreted where our own code wrote it |

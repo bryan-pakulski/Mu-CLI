@@ -90,7 +90,13 @@ class BackgroundTaskRegistry:
         *,
         name: Optional[str] = None,
         cwd: Optional[str] = None,
+        sandbox=None,
     ) -> BackgroundTask:
+        """Start ``command``; with a ``SandboxProfile`` it runs inside bwrap.
+
+        A sandboxed task that relies on access grants is killed when any of them
+        expires or is revoked.
+        """
         if self._closed:
             raise RuntimeError("BackgroundTaskRegistry is closed")
         if not command or not command.strip():
@@ -99,18 +105,25 @@ class BackgroundTaskRegistry:
         if not os.path.isdir(resolved_cwd):
             raise ValueError(f"cwd does not exist: {resolved_cwd}")
 
-        proc = subprocess.Popen(
-            ["/bin/bash", "-lc", command],
-            cwd=resolved_cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            bufsize=1,
-            text=True,
-            env=noninteractive_environment(),
-            # New session so we can SIGTERM the whole tree on kill.
-            start_new_session=True,
-        )
+        if sandbox is not None:
+            from mu.sandbox import runner
+
+            proc = runner.spawn(
+                sandbox, command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=1, text=True
+            )
+        else:
+            proc = subprocess.Popen(
+                ["/bin/bash", "-lc", command],
+                cwd=resolved_cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=1,
+                text=True,
+                env=noninteractive_environment(),
+                # New session so we can SIGTERM the whole tree on kill.
+                start_new_session=True,
+            )
 
         task = BackgroundTask(
             task_id=f"bg-{uuid.uuid4().hex[:10]}",
@@ -122,6 +135,12 @@ class BackgroundTaskRegistry:
         )
         with self._lock:
             self._tasks[task.task_id] = task
+        grant_ids = list(getattr(sandbox, "grant_ids", None) or [])
+        if grant_ids:
+            from mu.sandbox import grants
+
+            # Fires immediately if a grant already ended between profile build and now.
+            grants.STORE.on_end(grant_ids, lambda: self.kill(task.task_id))
 
         NamedThread(
             name=f"bg-stdout-{task.task_id}",

@@ -109,6 +109,11 @@ def _turn_message_index(session: Any, messages: List[Message]) -> Any:
     if not turn or (turn.get("role") if isinstance(turn, dict) else getattr(turn, "role", None)) != "user":
         return None
     want = _own_texts(turn)
+    if isinstance(turn, dict):
+        # The wire message carries the request framing (interim guidance), not the stored text.
+        from .interim import request_text
+
+        want = tuple(request_text(turn, text) for text in want)
     if not want:
         return None
     for i in range(len(messages) - 1, -1, -1):

@@ -12,7 +12,9 @@ import anyio
 _T = TypeVar("_T")
 
 
-async def run_sync_responsive(func: Callable[..., _T], *args: Any) -> _T:
+async def run_sync_responsive(
+    func: Callable[..., _T], *args: Any, limiter: anyio.CapacityLimiter | None = None
+) -> _T:
     """Run blocking work without owning the event loop's default executor.
 
     The short bounded wait also gives selector-based loops a liveness deadline
@@ -20,7 +22,7 @@ async def run_sync_responsive(func: Callable[..., _T], *args: Any) -> _T:
     completions return immediately; the deadline is only a safety net.
     """
 
-    task = asyncio.create_task(anyio.to_thread.run_sync(func, *args))
+    task = asyncio.create_task(anyio.to_thread.run_sync(func, *args, limiter=limiter))
     while not task.done():
         await asyncio.wait({task}, timeout=0.02)
     return task.result()

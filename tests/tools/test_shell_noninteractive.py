@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shlex
 import time
-from pathlib import Path
 
 import pytest
 
@@ -20,14 +19,6 @@ class _FolderContext:
     @staticmethod
     def is_ignored(_path):
         return False
-
-
-def _child_is_running(pid: int) -> bool:
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[2]
-    except (FileNotFoundError, OSError, IndexError):
-        return False
-    return state != "Z"
 
 
 def test_noninteractive_environment_is_fail_fast_but_preserves_overrides():
@@ -73,9 +64,11 @@ def test_prompt_attempt_fails_immediately_with_recovery_hint():
 
 
 def test_timeout_terminates_background_descendant(tmp_path):
-    pid_file = tmp_path / "child.pid"
+    # Shells may run in a PID namespace, so judge the descendant by its effect:
+    # it would write a file after the timeout if it survived.
+    late = tmp_path / "late"
     output = bash_command(
-        f"sleep 30 & echo $! > {shlex.quote(str(pid_file))}; wait",
+        f"(sleep 2; touch {shlex.quote(str(late))}) & wait",
         _FolderContext(),
         timeout_seconds=1,
     )
@@ -83,11 +76,8 @@ def test_timeout_terminates_background_descendant(tmp_path):
     assert "timed out after 1 seconds" in output
     assert "entire process group were terminated" in output
     assert "do not clear the prompt-control environment" in output
-    child_pid = int(pid_file.read_text(encoding="utf-8").strip())
-    deadline = time.monotonic() + 1.0
-    while _child_is_running(child_pid) and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert not _child_is_running(child_pid)
+    time.sleep(2.5)
+    assert not late.exists()
 
 
 def test_caller_interrupt_terminates_detached_process_group(monkeypatch):
@@ -109,7 +99,7 @@ def test_caller_interrupt_terminates_detached_process_group(monkeypatch):
     monkeypatch.setattr(shell_process.subprocess, "Popen", lambda *_a, **_kw: process)
     monkeypatch.setattr(
         shell_process,
-        "_terminate_process_group",
+        "terminate_process_group",
         lambda candidate: terminated.append(candidate),
     )
 

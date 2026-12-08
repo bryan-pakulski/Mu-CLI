@@ -20,6 +20,30 @@
         <span class="w-chathead__thread product-crumb-thread" x-show="$store.threads.groupRoster.length > 1" x-cloak
               x-text="(($store.threads.groupRoster.find(t => t.session_name === $store.chat.currentName) || {}).title) || 'Thread'"></span>
     </h1>
+    {#- Sandbox state (mu/sandbox/health.py): shown only when this session's sandbox has
+        turned something off, with the reason; Settings → Sandbox has the fix. -#}
+    <a class="w-state w-chathead__state" href="/settings#set-sandbox" data-sandbox-state
+       x-show="$store.sandbox.degraded($store.mode.sessionType)" x-cloak
+       x-text="$store.sandbox.degraded($store.mode.sessionType)"></a>
+    {#- Access grants (mu/sandbox/grants.py) for this session: pending requests open the
+        review sheet (approve, narrow, deny); active grants show time left and Revoke. -#}
+    <ul class="w-chathead__grants" data-sandbox-grants
+        x-show="$store.sandbox.grantsFor($store.chat.currentName, 'pending').length || $store.sandbox.grantsFor($store.chat.currentName, 'active').length" x-cloak>
+        <template x-for="g in $store.sandbox.grantsFor($store.chat.currentName, 'pending')" :key="g.id">
+            <li class="w-chathead__grant" data-status="pending">
+                <button type="button" class="w-btn" data-size="sm" data-variant="secondary"
+                        @click="$store.sandbox.review(g, $event)"
+                        x-text="`Access requested: ${$store.sandbox.describe(g)} — review`"></button>
+            </li>
+        </template>
+        <template x-for="g in $store.sandbox.grantsFor($store.chat.currentName, 'active')" :key="g.id">
+            <li class="w-chathead__grant" data-status="active">
+                <span x-text="`${$store.sandbox.describe(g)} · ${$store.sandbox.remaining(g)} left`"></span>
+                <button type="button" class="w-btn" data-size="sm" data-variant="ghost"
+                        @click="$store.sandbox.decide(g.id, 'revoke')">Revoke</button>
+            </li>
+        </template>
+    </ul>
     <div class="w-chathead__menu">
         <button type="button" class="w-btn w-chathead__more" data-variant="icon" data-size="sm"
                 @click="menuOpen = !menuOpen" :aria-expanded="menuOpen ? 'true' : 'false'"

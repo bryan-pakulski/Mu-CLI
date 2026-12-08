@@ -81,6 +81,8 @@
     <span class="name w-session__name" x-text="s.thread_title || s.name"></span>
     {%- endif %}
     <span class="w-session__status">
+        <span class="w-session__when" x-show="$store.sessions.when(s)" x-text="$store.sessions.when(s)"
+              :title="s.modified_unix ? 'Last active ' + new Date(s.modified_unix * 1000).toLocaleString() : ''"></span>
         {% if not thread -%}
         <span class="w-count w-session__threadcount"
               x-show="s.threads.length && !$store.sessions.isExpanded(s, q)"

@@ -95,13 +95,7 @@ export function AttachmentSheet({ visible, sessionName, selected, onSelectedChan
   };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="Attachments">
-      <View style={styles.header}>
-        <Text variant="lg" style={{ fontWeight: fontWeights.semibold }}>Attachments</Text>
-        <Pressable onPress={onClose} accessibilityLabel="Close attachments" hitSlop={{ top: spacing.md, bottom: spacing.md, left: spacing.md, right: spacing.md }}>
-          <Icon name="x" size="md" color={colors.ink3} />
-        </Pressable>
-      </View>
+    <Sheet visible={visible} onClose={onClose} title="Attachments" closeLabel="Close attachments">
       <View style={styles.toolbar}>
         <Button title={uploading ? 'Uploading…' : 'Upload documents'} onPress={pick} disabled={uploading} />
         {uploading ? <InkDrop /> : null}
@@ -138,7 +132,6 @@ export function AttachmentSheet({ visible, sessionName, selected, onSelectedChan
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   list: { maxHeight: 420 },
   row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radii.sm, paddingHorizontal: spacing.md, marginBottom: spacing.sm },

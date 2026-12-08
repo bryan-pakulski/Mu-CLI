@@ -1865,22 +1865,29 @@ async def load_session(
     # clobber it. The check, load, and the captured expected-revision now
     # run under the per-session lock; the load's first save uses that
     # revision as its CAS baseline.
-    expected_load_revision = None
     _load_lock = getattr(state, "session_lock_for", None)
-    if if_match is not None:
+
+    def _read_for_load():
+        if if_match is None:
+            return _read_session_data(name)
         _cas_ctx = (
             _load_lock(name) if callable(_load_lock) else contextlib.nullcontext()
         )
         with _cas_ctx:
-            disk = _read_session_data(name)
-            if disk is not None:
-                conflict = _check_if_match(request, disk, if_match)
-                if conflict is not None:
-                    return conflict
-                try:
-                    expected_load_revision = int(disk.get("revision", 0) or 0)
-                except (TypeError, ValueError):
-                    expected_load_revision = None
+            return _read_session_data(name)
+
+    expected_load_revision = None
+    existing = None
+    if if_match is not None:
+        existing = await run_sync_responsive(_read_for_load)
+        if existing is not None:
+            conflict = _check_if_match(request, existing, if_match)
+            if conflict is not None:
+                return conflict
+            try:
+                expected_load_revision = int(existing.get("revision", 0) or 0)
+            except (TypeError, ValueError):
+                pass
 
     if name in state.sessions:
         state.current_session_name = name
@@ -1893,7 +1900,8 @@ async def load_session(
             "session_type": normalize_session_type(session.variables.get("session_type")),
         }
 
-    existing = await asyncio.to_thread(_read_session_data, name)
+    if if_match is None:
+        existing = await run_sync_responsive(_read_for_load)
     # Threads load-resilience (bug 1): a registered thread whose session dir
     # is gone is an orphan — 404 with actionable detail instead of the
     # misleading "provider and model are required to create it" creation hint.
@@ -1942,18 +1950,20 @@ async def load_session(
     if session_type == "container":
         config = container_config
         try:
-            container_ref = await asyncio.to_thread(
-                state.container_supervisor.create,
-                container_name=str(config.get("container_name") or f"mucli-{name}"),
-                session_name=name,
-                dockerfile=config.get("dockerfile"),
-                template_name=config.get("template_name"),
-                mounts=config.get("mounts") or [],
-                gpu_request=config.get("gpu_request"),
-                devices=config.get("devices") or [],
-                egress_allow=config.get("egress_allow") or DEFAULT_EGRESS_ALLOW,
-                egress_deny=config.get("egress_deny") or [],
-                supervisor_url=f"http://host.docker.internal:{state.port}",
+            container_ref = await run_sync_responsive(
+                partial(
+                    state.container_supervisor.create,
+                    container_name=str(config.get("container_name") or f"mucli-{name}"),
+                    session_name=name,
+                    dockerfile=config.get("dockerfile"),
+                    template_name=config.get("template_name"),
+                    mounts=config.get("mounts") or [],
+                    gpu_request=config.get("gpu_request"),
+                    devices=config.get("devices") or [],
+                    egress_allow=config.get("egress_allow") or DEFAULT_EGRESS_ALLOW,
+                    egress_deny=config.get("egress_deny") or [],
+                    supervisor_url=f"http://host.docker.internal:{state.port}",
+                )
             )
         except (ContainerRuntimeError, OSError, ValueError, RuntimeError) as exc:
             failure = describe_container_load_error(
@@ -1963,7 +1973,7 @@ async def load_session(
             )
             raise HTTPException(status_code=503, detail=failure) from exc
 
-    try:
+    def _load():
         # Round-50 F8: the load runs under the same per-session lock that
         # guarded the If-Match check, so no other surface can write between
         # check and load. The loaded manager's turn CAS is armed with the
@@ -1975,7 +1985,7 @@ async def load_session(
                 _load_lock(name) if callable(_load_lock) else contextlib.nullcontext()
             )
             with _load_ctx:
-                await asyncio.to_thread(state.load_session, name=name, provider=provider, model=model)
+                state.load_session(name=name, provider=provider, model=model)
                 session = state.session_by_name(name)
                 sm = getattr(session, "session_manager", None) if session is not None else None
                 if (
@@ -1985,7 +1995,10 @@ async def load_session(
                 ):
                     sm.begin_turn_cas()
         else:
-            await asyncio.to_thread(state.load_session, name=name, provider=provider, model=model)
+            state.load_session(name=name, provider=provider, model=model)
+
+    try:
+        await run_sync_responsive(_load)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -2008,8 +2021,11 @@ async def load_session(
             session.container_ref = container_ref
         # Rewriting the whole document is slow for a large session; keep the
         # event loop (SSE, other clients) responsive while it is written.
-        await asyncio.to_thread(session.session_manager.save_history, session.folder_context)
-        session.sync_runtime_state()
+        def _persist():
+            session.session_manager.save_history(session.folder_context)
+            session.sync_runtime_state()
+
+        await run_sync_responsive(_persist)
 
     return {
         "ok": True,

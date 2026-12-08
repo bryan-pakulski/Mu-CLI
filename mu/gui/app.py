@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, Optional
 
 _logger = logging.getLogger(__name__)
 
+from anyio import CapacityLimiter
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -31,6 +32,7 @@ from .routers import (
     chat,
     containers as containers_router,
     debug as debug_router,
+    sandbox as sandbox_router,
     mode_state as mode_state_router,
     design as design_router,
     devices as devices_router,
@@ -131,6 +133,8 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
     app.state.current_session_name = None
     app.state._fallback_lock = threading.Lock()
     app.state._fallback_busy = threading.Event()
+    # Long turns may wait for user approval. Keep FastAPI's workers free to serve it.
+    app.state.chat_turn_limiter = CapacityLimiter(min(32, (os.cpu_count() or 1) + 4))
     app.state.session_registry_lock = threading.RLock()
     app.state.container_creation_status = {}
     app.state.container_creation_lock = threading.Lock()
@@ -235,6 +239,9 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
     app.include_router(security_router.router, prefix="/api/security", tags=["security"])
     app.include_router(loop_router.router, prefix="/api/loop", tags=["loop"])
     app.include_router(debug_router.router, prefix="/api/debug", tags=["debug"])
+    app.include_router(sandbox_router.router, tags=["sandbox"])
+    sandbox_router.publish_changes(bus)
+    sandbox_router.publish_grants(bus)
     app.include_router(mode_state_router.router, prefix="/api/mode-state", tags=["mode-state"])
     app.include_router(memory_router.router, prefix="/api/memory", tags=["memory"])
     app.include_router(memories_router.router, prefix="/api/v1", tags=["memory-ledger"])
@@ -252,6 +259,11 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
     app.state.devices = DeviceStore()
     app.include_router(devices_router.router, tags=["devices"])
     app.add_middleware(DeviceGate)
+    # Added after the device gate, so it runs first: sandbox-tagged requests are read-only.
+    from mu.gui.sandbox_principal import SandboxPrincipalGate
+    from mu.sandbox import mu_proxy
+    mu_proxy.set_gui_port(port)
+    app.add_middleware(SandboxPrincipalGate)
 
     register_live_observability_hooks()
 

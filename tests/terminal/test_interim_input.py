@@ -80,16 +80,18 @@ class _Session:
         self.ui = ui
         self.variables = {}
         self.turns = []
+        self.origins = []
         self.status = status
 
-    def send_message(self, text):
+    def send_message(self, text, *, origin="user"):
         self.turns.append(text)
+        self.origins.append(origin)
         if len(self.turns) == 1:
             self.ui.sink("and the changelog")  # typed after the turn's last step
         return {"status": self.status}
 
 
-def test_a_message_left_over_when_the_turn_ends_runs_as_the_next_turn():
+def test_a_message_left_over_when_the_turn_ends_continues_the_task():
     import threading
 
     from mucli import run_tui_turn
@@ -98,6 +100,7 @@ def test_a_message_left_over_when_the_turn_ends_runs_as_the_next_turn():
     session = _Session(ui)
     result = run_tui_turn(session, ui, "fix the tests", threading.RLock())
     assert session.turns == ["fix the tests", "and the changelog"]
+    assert session.origins == ["user", "interim"]
     assert ui.delivered == [["and the changelog"]]
     assert result["status"] == "done"
     assert inbox_for(session).pending() == []

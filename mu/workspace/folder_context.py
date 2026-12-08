@@ -20,6 +20,12 @@ class FolderContext:
 
     def __init__(self):
         self.folders = []
+        # Chat sessions only: <session dir>/scratch, set at runtime, never persisted.
+        self.scratch_root = None
+        # Private $HOME for sandboxed shells; set at runtime, never persisted.
+        self.sandbox_home = None
+        # Session name that owns access grants; set at runtime, never persisted.
+        self.grant_scope = ""
         self.initial_snapshots = {}  # path -> content at start (lazy)
         FolderContext._instances.append(self)
         self.gitignore_patterns = {}  # folder_path -> list of patterns

@@ -14,7 +14,7 @@ import signal
 import subprocess
 from collections.abc import Mapping
 
-_NONINTERACTIVE_DEFAULTS = {
+NONINTERACTIVE_DEFAULTS = {
     "APT_LISTCHANGES_FRONTEND": "none",
     "DEBIAN_FRONTEND": "noninteractive",
     "GCM_INTERACTIVE": "never",
@@ -42,12 +42,12 @@ def noninteractive_environment(
     """
 
     environment = dict(os.environ if base is None else base)
-    for name, value in _NONINTERACTIVE_DEFAULTS.items():
+    for name, value in NONINTERACTIVE_DEFAULTS.items():
         environment.setdefault(name, value)
     return environment
 
 
-def _terminate_process_group(
+def terminate_process_group(
     process: subprocess.Popen,
     grace_seconds: float = 0.25,
 ) -> None:
@@ -112,7 +112,7 @@ def run_noninteractive_shell(
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _terminate_process_group(process)
+        terminate_process_group(process)
         stdout, stderr = process.communicate()
         raise subprocess.TimeoutExpired(
             argv,
@@ -124,7 +124,7 @@ def run_noninteractive_shell(
         # The child is deliberately outside MuCLI's terminal process group,
         # so Ctrl+C/cancellation will not reach it implicitly. Never leave the
         # detached command behind when the caller is interrupted.
-        _terminate_process_group(process)
+        terminate_process_group(process)
         process.communicate()
         raise
     return subprocess.CompletedProcess(
@@ -135,4 +135,9 @@ def run_noninteractive_shell(
     )
 
 
-__all__ = ["noninteractive_environment", "run_noninteractive_shell"]
+__all__ = [
+    "NONINTERACTIVE_DEFAULTS",
+    "noninteractive_environment",
+    "run_noninteractive_shell",
+    "terminate_process_group",
+]

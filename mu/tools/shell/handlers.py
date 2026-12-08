@@ -17,7 +17,10 @@ from mu.tools._bounds import (
     check_bounds as _check_bounds,
     default_working_directory as _default_working_directory,
     resolve_tool_path as _resolve_tool_path,
+    session_roots,
 )
+from mu.sandbox import runner as sandbox_runner
+from mu.sandbox.workspace import shell_profile
 from mu.tools.capabilities import normalize_session_type, session_type_from_context
 from mu.tools._scrub import scrub_and_annotate as _scrub_and_annotate
 from mu.tools.shell.process import run_noninteractive_shell
@@ -159,8 +162,8 @@ def bash_command(
     if not command:
         return "Error: command is required."
 
-    if normalize_session_type(session_type) != "container" and (
-        not folder_context or not folder_context.folders
+    if normalize_session_type(session_type) != "container" and not session_roots(
+        folder_context, session_type
     ):
         return "Error: No workspace attached."
 
@@ -179,11 +182,15 @@ def bash_command(
     max_output_chars = max(512, int(max_output_chars or 8000))
 
     try:
-        process = run_noninteractive_shell(
-            command,
-            timeout=timeout_seconds,
-            cwd=workdir,
-        )
+        profile = shell_profile(folder_context, session_type, workdir)
+        if profile is not None:
+            process = sandbox_runner.run(profile, command, timeout=timeout_seconds)
+        else:
+            process = run_noninteractive_shell(
+                command,
+                timeout=timeout_seconds,
+                cwd=workdir,
+            )
     except subprocess.TimeoutExpired as exc:
         partial = f"{exc.stdout or ''}\n{exc.stderr or ''}".strip()
         # Persist the full partial stream before any clipping so a timed-out
@@ -353,6 +360,7 @@ def bash_background(args: Dict[str, Any], context) -> str:
             command,
             name=str(args.get("name", "") or "") or None,
             cwd=cwd,
+            sandbox=shell_profile(context.folder_context, session_type, cwd),
         )
     except (ValueError, RuntimeError) as e:
         return json.dumps({"error": str(e)})

@@ -18,6 +18,7 @@ import type { RootStackParamList } from '../navigation/AppNavigator';
 import { useConnectionStore } from '../store/connection';
 import { PanelPage, PanelSection } from '../components/chat/PanelPage';
 import { spacing } from '../theme/tokens';
+import { relativeTime } from '../ui/relativeTime';
 import { Banner, Chip, CountBadge, IconButton, PrimaryPill, Row, Text, useServerActions, useToast } from '../ui';
 
 export type ThreadsScreenProps = NativeStackScreenProps<RootStackParamList, 'Threads'>;
@@ -191,7 +192,7 @@ export function ThreadsScreen({ navigation }: Partial<ThreadsScreenProps> = {}) 
           const name = thread.title || thread.session_name;
           return (
             <Row key={thread.thread_id} testID={`thread-row-${thread.thread_id}`} status={threadStatusSign(thread.status)} title={name}
-              when={statusLabel(thread.status)} selected={current}
+              when={[statusLabel(thread.status), relativeTime(thread.updated_at)].filter(Boolean).join(' · ')} selected={current}
               accessibilityLabel={`${name}, ${statusLabel(thread.status)}${current ? ', open' : ''}${thread.unread_count ? `, ${thread.unread_count} new` : ''}`}
               onPress={() => void switchThread(thread)} onLongPress={() => void deleteThread(thread)}
               sub={(

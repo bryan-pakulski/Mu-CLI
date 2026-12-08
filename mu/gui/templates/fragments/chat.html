@@ -897,8 +897,8 @@
                 <span x-show="$store.stt.recording" class="rec-dot" aria-hidden="true"></span>
                 <span x-show="$store.stt.loading" class="w-inkdrop" data-size="sm" aria-hidden="true"></span>
             </button>
-            <!-- Send ↑ (primary circle); while generating it becomes Stop ■.
-                 Slash commands still send while busy (Enter). -->
+            <!-- While a turn runs both show: Stop ■ interrupts it; Send ↑ adds guidance that joins
+                 the turn at its next step (slash commands run at once). -->
             <button type="button" class="interrupt-btn w-composer__stop w-btn" data-variant="secondary"
                     x-show="$store.chat.busy" x-cloak
                     @click="$store.chat.interrupt()"
@@ -907,10 +907,8 @@
                 <span class="w-composer__stop-glyph" aria-hidden="true"></span>
             </button>
             <button type="submit" class="send-btn w-composer__send"
-                    x-show="!$store.chat.busy"
-                    :disabled="$store.chat.busy && !$store.chat.isSlashCommand($refs.input.value)"
-                    aria-label="Send"
-                    :title="$store.chat.busy && !$store.chat.isSlashCommand($refs.input.value) ? 'Model is working — enter a /command to send now' : 'Send (Enter)'">
+                    :aria-label="$store.chat.busy ? 'Add guidance' : 'Send'"
+                    :title="$store.chat.busy ? 'Add guidance — joins the running task at its next step (Enter)' : 'Send (Enter)'">
                 <svg class="w-icon" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-arrow-up"></use></svg>
             </button>
         </div>

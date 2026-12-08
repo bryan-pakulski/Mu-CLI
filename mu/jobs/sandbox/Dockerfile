@@ -1,6 +1,7 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/opt/mucli TIKTOKEN_CACHE_DIR=/opt/mucli/.cache/tiktoken
-RUN apt-get update && apt-get install -y --no-install-recommends git patch ripgrep ca-certificates \
+# libatomic1: Playwright's bundled Node driver links against it; python:3.12-slim no longer ships it.
+RUN apt-get update && apt-get install -y --no-install-recommends git patch ripgrep ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 # Node.js and npm from the official release tarball, pinned by version and sha256. Debian's
 # `npm` package is deliberately not used: it pulls in global dev tools (ESLint 6.4 as

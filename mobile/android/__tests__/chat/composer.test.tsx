@@ -1,5 +1,5 @@
-// The composer kit (src/ui/Composer.tsx): Send ↑ becomes Stop ■ while a turn runs (a slash command
-// still sends); the foot shows mode, model, plan and auto-approve only while on, and the context
+// The composer kit (src/ui/Composer.tsx): while a turn runs Stop ■ interrupts and Send ↑ adds guidance
+// (a slash command still runs); the foot shows mode, model, plan and auto-approve only while on, and the context
 // ring; the mic records, transcribes and puts the text in the composer; slash items complete.
 import React, { useState } from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
@@ -26,20 +26,21 @@ it('sends only with content; while busy an empty box offers Stop', () => {
   expect(onStop).toHaveBeenCalled();
 });
 
-it('while busy, typed text sends (queued for the model\'s next step) instead of stopping', () => {
+it('while busy, Stop and Send both show: typed text steers, Stop interrupts', () => {
   const onSend = jest.fn();
   const onStop = jest.fn();
   const ui = wrap(<Harness onSend={onSend} onStop={onStop} busy initial="also check the docs" />);
-  expect(ui.queryByTestId('composer-stop')).toBeNull();
   fireEvent.press(ui.getByTestId('composer-send'));
   expect(onSend).toHaveBeenCalledTimes(1);
   expect(onStop).not.toHaveBeenCalled();
+  expect(ui.getByLabelText('Add guidance')).toBeTruthy();
+  fireEvent.press(ui.getByTestId('composer-stop'));
+  expect(onStop).toHaveBeenCalledTimes(1);
 });
 
 it('still sends a slash command while busy', () => {
   const onSend = jest.fn();
   const ui = wrap(<Harness onSend={onSend} busy initial="/plan on" />);
-  expect(ui.queryByTestId('composer-stop')).toBeNull();
   fireEvent.press(ui.getByTestId('composer-send'));
   expect(onSend).toHaveBeenCalled();
 });

@@ -24,6 +24,7 @@ secret patterns from output.
 from __future__ import annotations
 
 import fnmatch
+import functools
 import os
 import re
 from typing import Iterable, Optional, Tuple
@@ -126,6 +127,24 @@ def _expand(p: str) -> str:
         return os.path.abspath(expanded)
 
 
+@functools.lru_cache(maxsize=8)
+def _resolved_denylist(home: str) -> Tuple[Tuple[Tuple[str, str], ...], Tuple[Tuple[str, str], ...]]:
+    """``(exact_files, dir_roots)`` as ``(resolved, original)`` pairs for ``home``.
+
+    Resolving the denylist costs one ``realpath`` per entry; doing it once per
+    ``$HOME`` instead of once per checked path keeps directory scans fast.
+    """
+    exact = tuple((_expand(item), item) for item in _DENIED_EXACT_FILES)
+    roots = tuple((_expand(item), item) for item in _DENIED_DIR_ROOTS)
+    return exact, roots
+
+
+def denylisted_locations() -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    """Resolved ``(exact_files, dir_roots)`` of the secret denylist for this ``$HOME``."""
+    exact, roots = _resolved_denylist(os.path.expanduser("~"))
+    return tuple(r for r, _ in exact), tuple(r for r, _ in roots)
+
+
 def _is_within(child: str, parent: str) -> bool:
     """True when `child` is `parent` or lives somewhere beneath it."""
     parent = parent.rstrip("/")
@@ -167,14 +186,14 @@ def is_denied_path(
     raw_basename = os.path.basename(os.path.expanduser(str(path)).rstrip("/"))
     resolved_basename = os.path.basename(abs_path)
 
+    exact_files, dir_roots = _resolved_denylist(os.path.expanduser("~"))
     # 1. Exact files
-    for candidate in _DENIED_EXACT_FILES:
-        if abs_path == _expand(candidate):
+    for resolved, candidate in exact_files:
+        if abs_path == resolved:
             return True, f"denied secret file ({candidate})"
 
     # 2. Denied directory subtrees
-    for root in _DENIED_DIR_ROOTS:
-        root_abs = _expand(root)
+    for root_abs, root in dir_roots:
         if _is_within(abs_path, root_abs):
             return True, f"denied secret directory ({root})"
     # Round-28 F1: glob roots (other users' home directories).
@@ -328,7 +347,19 @@ def is_test_fixture(relative_path: str) -> bool:
     return any(part.lower() in TEST_FIXTURE_DIRS for part in parts)
 
 
+# Credential directories hidden from sandboxes wherever they appear, not only under $HOME.
+CREDENTIAL_DIR_NAMES = frozenset({".ssh", ".gnupg", ".aws"})
+
+
+def is_denied_basename(name: str) -> bool:
+    """Return whether a bare file name matches a secret filename pattern."""
+    return any(fnmatch.fnmatch(name, pattern) for pattern in _DENIED_BASENAME_GLOBS)
+
+
 __all__ = [
+    "CREDENTIAL_DIR_NAMES",
+    "denylisted_locations",
+    "is_denied_basename",
     "is_denied_path",
     "is_test_fixture",
     "extract_paths_from_command",

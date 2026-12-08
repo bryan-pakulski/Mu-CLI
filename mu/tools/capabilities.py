@@ -109,9 +109,28 @@ def normalize_session_type(value: Any) -> str:
     return normalized if normalized in VALID_SESSION_TYPES else "workspace"
 
 
+# Chat sessions reach their scratch folder only when it can be confined:
+# file tools need openat2, the shell also needs a working bwrap sandbox.
+CHAT_SCRATCH_FILE_TOOLS = frozenset(
+    {"read_file", "get_chunk", "write_file", "search_and_replace_file", "list_dir", "search_for_string"}
+)
+CHAT_SCRATCH_SHELL_TOOLS = frozenset(
+    {"bash", "bash_background", "bash_status", "bash_logs", "bash_kill", "bash_list"}
+)
+
+
 def allowed_tools(session_type: str) -> frozenset[str] | None:
     """Return the allowed tool names; ``None`` means all registered tools."""
-    return SESSION_TYPE_TOOLS[normalize_session_type(session_type)]
+    normalized = normalize_session_type(session_type)
+    allowed = SESSION_TYPE_TOOLS[normalized]
+    if normalized == "chat":
+        from mu.sandbox import scratch
+
+        if scratch.file_tools_available():
+            allowed = allowed | CHAT_SCRATCH_FILE_TOOLS | {"request_access"}
+        if scratch.shell_available():
+            allowed = allowed | CHAT_SCRATCH_SHELL_TOOLS
+    return allowed
 
 
 def is_tool_allowed(tool_name: str, session_type: str) -> bool:

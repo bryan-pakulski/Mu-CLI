@@ -786,6 +786,18 @@ class ContainerSupervisor:
             ),
         }
 
+    def send_interim(self, session_name: str, items: list[dict[str, Any]]) -> list[str]:
+        """Hand queued guidance to the session's running worker turn; returns accepted ids.
+
+        Ids the worker did not accept (no turn in flight) stay with the caller, which runs
+        them as a continuation turn.
+        """
+        ref = self.container_for_session(session_name)
+        if ref is None or not items:
+            return []
+        result = self._post(ref, "/interim", {"session_name": session_name, "items": items})
+        return [str(i) for i in result.get("accepted") or []]
+
     def interrupt(self, session_name: str) -> dict[str, Any]:
         ref = self.container_for_session(session_name)
         if ref is None:

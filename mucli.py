@@ -957,29 +957,60 @@ def _trace_analyze_cli(path: str) -> int:
     return 0
 
 
+def _container_interim_sink(session, inbox):
+    """Queue a terminal line and hand it to the container worker's running turn.
+
+    The host keeps its copy; after the turn, copies the worker delivered are dropped and the
+    rest run as the continuation turn. Forwarding runs off the key-reader thread.
+    """
+    def sink(text):
+        item = inbox.queue(text)
+
+        def forward():
+            supervisor = getattr(session, "_container_supervisor", None)
+            if supervisor is None:
+                return
+            try:
+                supervisor.send_interim(session.session_manager.current_session_name, [item])
+            except Exception:  # noqa: BLE001 - undelivered guidance runs as the continuation
+                logger.debug("interim forward to worker failed", exc_info=True)
+
+        threading.Thread(target=forward, daemon=True).start()
+        return item
+
+    return sink
+
+
 def run_tui_turn(session, ui, text, turn_lock):
     """Run one terminal turn; text typed meanwhile becomes interim messages.
 
     The loop delivers them at its next step (mu.session.interim). Any still
     waiting when the turn ends (container turns run in the worker, or a line
-    typed after the last step) start the next turn. A stopped turn hands them
-    back instead of running them.
+    typed after the last step) start a continuation turn (``origin="interim"``)
+    that keeps the previous task. A stopped turn hands them back instead of
+    running them.
     """
     from mu.session.interim import inbox_for
 
     inbox = inbox_for(session)
+    container = session.variables.get("session_type") == "container"
+    origin = "user"
     while True:
-        ui.begin_turn_input(inbox.queue)
+        ui.begin_turn_input(_container_interim_sink(session, inbox) if container else inbox.queue)
         try:
             with turn_lock:
                 if session.variables.get("session_type") == "container":
                     from mu.container.tui import send_tui_container_message
 
-                    result = send_tui_container_message(session, text)
+                    result = send_tui_container_message(session, text, origin=origin)
                 else:
-                    result = session.send_message(text)
+                    result = session.send_message(text, origin=origin)
         finally:
             ui.end_turn_input()
+        if container:
+            from mu.session.interim import drop_delivered
+
+            drop_delivered(session)  # the worker delivered these; history now has them
         left = inbox.drain()
         if not left:
             return result
@@ -988,6 +1019,7 @@ def run_tui_turn(session, ui, text, turn_lock):
             return result
         ui.interim_delivered(left)
         text = "\n\n".join(i["text"] for i in left)
+        origin = "interim"
 
 
 def main():
@@ -1344,6 +1376,16 @@ def main():
         _thread_wake_scheduler.start()
     except Exception:
         logger.debug("TUI thread wake scheduler failed to start", exc_info=True)
+
+    try:
+        from mu.commands.sandbox import startup_notice
+        from mu.ui.markup import show_notice
+
+        notice = startup_notice(session.variables.get("session_type"))
+        if notice:
+            show_notice(ui, "caution", notice)
+    except Exception:
+        logger.debug("sandbox startup notice failed", exc_info=True)
 
     try:
         while True:

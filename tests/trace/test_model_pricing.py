@@ -45,9 +45,9 @@ def test_openai_long_context_tier_and_specific_alias_win():
         output_tokens=50_000,
     )
     assert long["long_context_tier"] is True
-    assert long["rates"]["input_per_million"] == 8.0
-    assert long["rates"]["output_per_million"] == 30.0
-    assert long["api_cost_usd"] == pytest.approx(3.18)
+    assert long["rates"]["input_per_million"] == 10.0
+    assert long["rates"]["output_per_million"] == 45.0
+    assert long["api_cost_usd"] == pytest.approx(4.35)
 
     mini = resolve_token_pricing("openai", "gpt-5.4-mini")
     assert mini is not None
@@ -239,11 +239,14 @@ def test_legacy_blended_estimate_override_remains_supported(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("model, short, long", [
     # (input, cached input, output) per 1M tokens; long = input over 272K tokens.
+    ("gpt-6.2-astra", (8.0, 0.4, 40.0), (16.0, 0.8, 60.0)),
+    ("gpt-6.2-sol", (2.0, 0.1, 10.0), (4.0, 0.2, 15.0)),
+    ("gpt-6.1-terra", (1.0, 0.05, 5.0), (2.0, 0.1, 7.5)),
     ("gpt-6-astra", (10.0, 1.0, 50.0), (20.0, 2.0, 75.0)),
     ("gpt-6.1-sol", (2.0, 0.1, 10.0), (4.0, 0.2, 15.0)),
     ("gpt-6-sol", (2.0, 0.2, 10.0), (4.0, 0.4, 15.0)),
     ("gpt-6-luna", (0.1, 0.01, 0.5), (0.2, 0.02, 0.75)),
-    ("gpt-5.6-sol", (4.0, 0.4, 20.0), (8.0, 0.8, 30.0)),
+    ("gpt-5.6-sol", (5.0, 0.5, 30.0), (10.0, 1.0, 45.0)),
     ("gpt-5.6-terra", (2.0, 0.2, 12.0), (4.0, 0.4, 18.0)),
     ("gpt-5.6-luna", (0.2, 0.02, 1.2), (0.4, 0.04, 1.8)),
 ])
@@ -256,3 +259,21 @@ def test_astra_sol_terra_luna_use_official_rates(model, short, long):
                               output_tokens=10_000)
     assert big["long_context_tier"] and tuple(big["rates"][k] for k in keys) == long
     assert big["api_cost_usd"] == pytest.approx((200_000 * long[0] + 100_000 * long[1] + 10_000 * long[2]) / 1e6)
+
+
+@pytest.mark.parametrize("model, key", [
+    ("gpt-6.2", "gpt-6.2-sol"),
+    ("gpt-6.2-sol-2026-11-01", "gpt-6.2-sol"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
+    ("gpt-5-mini", "gpt-5-mini"),
+    ("o3", "o3"),
+])
+def test_openai_names_resolve_to_their_own_rows(model, key):
+    estimate = estimate_model_cost(provider="openai", model_name=model, input_tokens=1_000, output_tokens=100)
+    assert estimate["pricing_key"] == key
+
+
+def test_models_without_a_cached_discount_bill_cached_tokens_at_the_input_rate():
+    estimate = estimate_model_cost(provider="openai", model_name="gpt-5.4-pro", input_tokens=100_000,
+                                   cached_tokens=50_000, output_tokens=1_000)
+    assert estimate["api_cost_usd"] == pytest.approx((100_000 * 30.0 + 1_000 * 180.0) / 1e6)

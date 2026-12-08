@@ -45,6 +45,7 @@ from providers.base import (
 )
 
 from .helpers import _shorten_tool_args
+from .interim import request_text
 
 
 def _compact_tool_result_ref(part: dict) -> str:
@@ -231,7 +232,7 @@ def build_messages_from_history(
         for p in msg_dict.get("parts", []):
             p_type = p.get("type")
             if p_type == "text":
-                parts.append(MessagePart(type="text", text=p["text"]))
+                parts.append(MessagePart(type="text", text=request_text(msg_dict, p["text"])))
             elif p_type == "file":
                 fr_data = p.get("file_ref", {})
                 parts.append(

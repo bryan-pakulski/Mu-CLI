@@ -14,6 +14,7 @@ build does not expose natively.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -51,6 +52,82 @@ def _read_output(out_path: str) -> str:
             return fh.read().strip()
     except OSError:
         return ""
+
+
+def _codex_profile(repo: str, out_dir: str):
+    """Sandbox profile for one codex run; ``None`` inside an outer boundary.
+
+    Raises ``SandboxUnavailable`` when the host cannot sandbox codex or give it
+    network access (codex needs its API); it never falls back to the host.
+    """
+    from mu.sandbox import runner
+    from mu.sandbox.workspace import outer_boundary, workspace_profile
+
+    if outer_boundary() or os.environ.get("MUCLI_CONTAINER_MODE") == "1":
+        return None
+    repo = os.path.realpath(repo)
+    profile = workspace_profile([], repo, os.path.join(out_dir, "home"))
+    if profile.network != "egress":
+        raise runner.SandboxUnavailable("codex needs network access and the sandbox network is unavailable")
+    profile.ro_binds = [repo]
+    profile.rw_binds = [out_dir]
+    # The real ~/.codex is never bound: codex gets a private CODEX_HOME holding copies of
+    # its login and config; a refreshed login is synced back after the run.
+    profile.env["CODEX_HOME"] = _seed_codex_home(out_dir)
+    return profile
+
+
+_CODEX_LOGIN_FILES = ("auth.json", "config.toml")
+
+
+def _host_codex_home() -> str:
+    return os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
+
+
+def _seed_codex_home(out_dir: str) -> str:
+    """Copy codex's login and config into a private home inside ``out_dir``."""
+    private = os.path.join(out_dir, "codex-home")
+    os.makedirs(private, mode=0o700, exist_ok=True)
+    for name in _CODEX_LOGIN_FILES:
+        src = os.path.join(_host_codex_home(), name)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(private, name))
+    return private
+
+
+def _sync_codex_login(out_dir: str) -> None:
+    """Write a refreshed login back to the host, only if it is a valid codex login.
+
+    Only ``auth.json`` returns; anything else codex wrote stays in the private home
+    and is deleted with it. A copy the run did not change is ignored.
+    """
+    import json
+
+    private = os.path.join(out_dir, "codex-home", "auth.json")
+    host = os.path.join(_host_codex_home(), "auth.json")
+    try:
+        with open(private, "rb") as fh:
+            data = fh.read()
+        with open(host, "rb") as fh:
+            current = fh.read()
+    except OSError:
+        return
+    if data == current:
+        return
+    try:
+        login = json.loads(data)
+    except ValueError:
+        logger.warning("codex: ignoring an unreadable refreshed login")
+        return
+    tokens = login.get("tokens") if isinstance(login, dict) else None
+    if not isinstance(tokens, dict) or not tokens.get("refresh_token"):
+        logger.warning("codex: ignoring a refreshed login without tokens")
+        return
+    tmp = f"{host}.mu-sync-{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, host)
 
 
 def _run_attempt(
@@ -91,14 +168,23 @@ def _run_attempt(
         "--",
         task,
     ]
+    # Codex runs in the session sandbox: it sees the repo read-only and a private output
+    # dir holding a copy of its login; the rest of the host, ~/.codex included, is hidden.
+    out_dir = tempfile.mkdtemp(prefix="mu-codex-")
+    codex_out = os.path.join(out_dir, "output.md")
+    cmd[cmd.index(out_path)] = codex_out
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-    except OSError as exc:
+        profile = _codex_profile(repo, out_dir)
+        if profile is None:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        else:
+            from mu.sandbox import runner
+
+            proc = runner.spawn(
+                profile, shlex.join(cmd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            )
+    except (OSError, RuntimeError) as exc:
+        shutil.rmtree(out_dir, ignore_errors=True)
         return {
             "attempt": attempt,
             "ok": False,
@@ -117,7 +203,7 @@ def _run_attempt(
     try:
         while proc.poll() is None:
             time.sleep(_POLL_INTERVAL_SECONDS)
-            size = os.path.getsize(out_path) if os.path.exists(out_path) else 0
+            size = os.path.getsize(codex_out) if os.path.exists(codex_out) else 0
             if size > last_size:
                 last_size = size
                 last_progress = time.monotonic()
@@ -138,6 +224,10 @@ def _run_attempt(
             pass
 
     elapsed = time.monotonic() - started
+    if os.path.exists(codex_out):
+        shutil.copyfile(codex_out, out_path)
+    _sync_codex_login(out_dir)
+    shutil.rmtree(out_dir, ignore_errors=True)
     output = _read_output(out_path)
     stderr_tail = ""
     try:

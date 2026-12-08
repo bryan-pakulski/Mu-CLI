@@ -337,6 +337,16 @@ class Session:
 
     def sync_runtime_state(self):
         self.folder_context = self.session_manager.folder_context
+        self.folder_context.scratch_root = self.session_manager.scratch_dir()
+        self.folder_context.sandbox_home = self.session_manager.sandbox_home_dir()
+        # Access grants (mu/sandbox/grants.py) belong to this session; runtime only.
+        self.folder_context.grant_scope = self.session_manager.current_session_name or ""
+        # Warm the sandbox's secret-mask scan so the first shell command starts fast.
+        folders = list(getattr(self.folder_context, "folders", None) or [])
+        if folders:
+            from mu.sandbox import runner as sandbox_runner
+
+            sandbox_runner.warm_secret_masks(folders)
         self.collation_buffer = self.session_manager.collation_buffer
         self.task_memory = self.session_manager.task_memory
         self.turn_scratchpad = self.session_manager.turn_scratchpad
@@ -1630,7 +1640,7 @@ class Session:
                     run_origin=self._thread_run_origin,
                     runtime_id=self._thread_runtime_id,
                 )
-                if self._thread_run_origin == "user":
+                if self._thread_run_origin in ("user", "interim"):
                     # The user picked this thread up again: it is active, not parked.
                     coordinator.unpark(self.thread_meta.thread_id)
 

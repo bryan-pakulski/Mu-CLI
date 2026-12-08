@@ -20,7 +20,6 @@ import time
 import pytest
 
 from mu.session.session import Session, SessionManager
-from mu.workspace.folder_context import FolderContext
 from mu.agent.parallel import PARALLEL_SAFE_TOOLS, is_parallel_safe
 from providers.base import LLMProvider, MessagePart, ProviderResponse
 
@@ -64,9 +63,8 @@ def _make_session(tmp_path, provider, monkeypatch, yolo=True):
     monkeypatch.setattr("utils.config.HISTORY_DIR", str(tmp_path / "history"))
     sm = SessionManager()
     sess = Session(provider, False, "system", sm)
-    fc = FolderContext()
-    fc.add_folder(str(tmp_path))
-    sess.folder_context = fc
+    # sync_runtime_state() takes folder_context from the manager; attach there.
+    sm.folder_context.add_folder(str(tmp_path))
     sess.sync_runtime_state()
     if yolo:
         sess.variables["yolo"] = True

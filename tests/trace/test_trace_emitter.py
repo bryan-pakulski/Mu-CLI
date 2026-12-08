@@ -835,27 +835,25 @@ def test_summarized_record_bounded_under_2kb():
     assert agg["bytes"] > 0 and agg["collapsed_count"] > 0
 
 
-def test_restore_trim_fires_on_oversized_history(session, tmp_path, caplog):
-    """Round-51 T7: a turn starting with oversized restored history compacts
-    to the budget (limit minus reserve) and logs the trim loudly."""
-    import logging
+def test_first_provider_request_fits_budget_with_oversized_history(session, tmp_path):
+    from mu.session.budgets import drift_corrected_context_limit, resolve_response_reserve
+    from mu.session.context_maintenance import projected_tokens
 
-    # Inject oversized fake history into the manager.
     sm = session.session_manager
-    big_msgs = [
+    sm.history = [
         {"role": "user", "parts": [{"type": "text", "text": "junk " * 5000}]}
         for _ in range(300)
     ]
-    sm.history = list(sm.history) + big_msgs
-    session.variables["trace_enabled"] = False  # isolate from run tracer
+    budget = drift_corrected_context_limit(session) - resolve_response_reserve(session)
+    assert projected_tokens(session) > budget
 
-    with caplog.at_level(logging.WARNING):
-        session.send_message("trim probe")
+    result = session.send_message("trim probe")
 
-    restore_trims = [
-        r for r in caplog.records if "Restore trim" in str(r.msg)
-    ]
-    assert restore_trims, "expected restore-trim warning for oversized restore"
+    assert result["status"] == "completed"
+    records = _read_trace(_trace_files(tmp_path)[0])
+    request = next(record for record in records if record["type"] == "request")
+    assert request["token_estimate"] <= budget
+    assert any(record["type"] == "compaction" for record in records)
 
 
 # --------------------------------------------------------------------------

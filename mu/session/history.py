@@ -591,9 +591,10 @@ class HistoryMixin:
 
         target_anchor = len(self.history) - keep_recent
         # Advance target to the next 'user' boundary so we don't split a
-        # mid-turn assistant/tool group.
+        # mid-turn assistant/tool group. Interim guidance sits inside a turn,
+        # so it is never a boundary.
         for idx in range(target_anchor, len(self.history)):
-            if self.history[idx].get("role") == "user":
+            if self.history[idx].get("role") == "user" and not self.history[idx].get("interim"):
                 target_anchor = idx
                 break
 

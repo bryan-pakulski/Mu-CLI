@@ -243,6 +243,10 @@ class WorkerBridgeUI(BaseUI):
                 {"kind": "assistant_delta", "turn_id": self.turn_id, "text": assistant}
             )
 
+    def interim_delivered(self, items) -> None:
+        """Guidance forwarded by the host joined the turn; the host drops its copies."""
+        self.publish_event({"kind": "interim_delivered", "items": [dict(i) for i in items]})
+
     def publish_event(self, event: dict[str, Any]) -> None:
         """Publish an ordered boundary event to the host event bus."""
         self._flush_deltas(force=True)
@@ -566,6 +570,11 @@ class InterruptRequest(BaseModel):
     session_name: str
 
 
+class InterimRequest(BaseModel):
+    session_name: str
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
 app = FastAPI(title="MuCLI container worker", docs_url=None, redoc_url=None)
 _sessions: dict[str, Any] = {}
 _locks: dict[str, threading.Lock] = {}
@@ -814,8 +823,7 @@ def _run_turn(session, request: SendRequest) -> None:
         ui.publish({"kind": "error", "text": f"container turn failed: {exc}"})
         ui.publish({"kind": "turn_complete", "result": {"ok": False, "status": "error", "error": str(exc)}})
     finally:
-        busy.clear()
-        _threads.pop(name, None)
+        _end_turn(session, name)
 
 
 @app.get("/health")
@@ -929,8 +937,7 @@ def send_sync(request: SendRequest, x_mucli_worker_token: str | None = Header(de
         logger.debug("worker traceback:\n%s", traceback.format_exc())
         raise HTTPException(status_code=500, detail=detail) from exc
     finally:
-        busy.clear()
-        _threads.pop(name, None)
+        _end_turn(session, name)
 
 
 @app.post("/send")
@@ -956,6 +963,33 @@ def send(request: SendRequest, x_mucli_worker_token: str | None = Header(default
     thread = threading.Thread(target=_run_turn, args=(session, request), daemon=True)
     thread.start()
     return {"accepted": True, "session_name": request.session_name}
+
+
+def _end_turn(session, name: str) -> None:
+    """Release the turn. Guidance it never reached is dropped here: the host still
+    holds those messages and runs them as a continuation turn."""
+    from mu.session.interim import inbox_for
+
+    with _registry_lock:
+        _busy[name].clear()
+        _threads.pop(name, None)
+        inbox_for(session).drain()
+
+
+@app.post("/interim")
+def interim(request: InterimRequest, x_mucli_worker_token: str | None = Header(default=None)):
+    """Hand host-queued guidance to the running turn (joins at its next step)."""
+    from mu.session.interim import inbox_for
+
+    _authorize(x_mucli_worker_token)
+    with _registry_lock:
+        busy = _busy.get(request.session_name)
+        session = _sessions.get(request.session_name)
+        if busy is None or session is None or not busy.is_set():
+            return {"ok": False, "accepted": [], "detail": "No turn in flight."}
+        inbox = inbox_for(session)
+        accepted = [str(item.get("id")) for item in request.items if inbox.adopt(item)]
+    return {"ok": True, "accepted": accepted}
 
 
 @app.post("/interrupt")

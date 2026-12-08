@@ -11,10 +11,11 @@ import React, { useEffect, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { devicesApi, type PairedDevice } from '../api/devices';
+import { CAPABILITY_LABELS, checkStatus, describeGrant, grantsApi, healthSummary, mergeGrant, remainingLabel, sandboxApi, type SandboxGrant, type SandboxHealth, type WorkspaceOptIns } from '../api/sandbox';
 import { useConnectionStore } from '../store/connection';
 import { TEXT_SCALE_RANGE, useTheme, type ThemePreference } from '../theme/ThemeContext';
 import { ACCENTS, PALETTES, SCENERY, accentLabel, accentTone, paletteLabel, paletteNote, radii, sceneryAccent, sceneryLabel, sceneryNote, spacing, washColors, type AccentName, type PaletteName, type SceneryName } from '../theme/tokens';
-import { PageHeader, Pressable, Row, Rows, Segmented, Slider, SwitchRow, Text } from '../ui';
+import { Button, PageHeader, Pressable, Row, Rows, Segmented, Slider, SwitchRow, Text } from '../ui';
 import { washArt } from '../ui/WashBackground';
 
 const GLASS_STOPS = [0, 20, 40, 60, 80, 100].map(v => ({ value: String(v), label: v === 0 ? 'Off' : `${v}%` }));
@@ -29,6 +30,46 @@ export function SettingsScreen() {
   const { colors, preference, setPreference, reduceDecoration, setReduceDecoration, palette, setPalette, sceneryChoice, setScenery, accentChoice, setAccent, glass, setGlass, textScale, setTextScale } = useTheme();
   const { baseUrl, isConnected, pairingRequired } = useConnectionStore();
   const [me, setMe] = useState<PairedDevice | null>(null);
+  const [sandbox, setSandbox] = useState<SandboxHealth | null>(null);
+  const [sandboxRunning, setSandboxRunning] = useState(false);
+  // Access grants (mu/sandbox/grants.py): agents only ask; the operator decides here.
+  const [grants, setGrants] = useState<SandboxGrant[]>([]);
+  const [optins, setOptins] = useState<Record<string, WorkspaceOptIns>>({});
+  const [grantBusy, setGrantBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isConnected || pairingRequired) { setGrants([]); return undefined; }
+    let cancelled = false;
+    grantsApi.list().then(list => { if (!cancelled) setGrants(list.filter(g => g.status === 'pending' || g.status === 'active')); }).catch(() => undefined);
+    const sub = grantsApi.subscribe(grant => { if (!cancelled && grant) setGrants(list => mergeGrant(list, grant)); });
+    return () => { cancelled = true; sub.close(); };
+  }, [baseUrl, isConnected, pairingRequired]);
+
+  const decideGrant = async (id: string, action: 'approve' | 'approve-ro' | 'deny' | 'revoke') => {
+    setGrantBusy(id);
+    try {
+      const grant = action === 'deny' ? await grantsApi.deny(id)
+        : action === 'revoke' ? await grantsApi.revoke(id)
+        : await grantsApi.approve(id, action === 'approve-ro' ? { mode: 'ro' } : {});
+      setGrants(list => mergeGrant(list, grant));
+    } catch { /* the live event or next load shows the real state */ }
+    finally { setGrantBusy(null); }
+  };
+
+  useEffect(() => {
+    if (!isConnected || pairingRequired) { setSandbox(null); return undefined; }
+    let cancelled = false;
+    sandboxApi.get().then(s => { if (!cancelled) setSandbox(s); }).catch(() => undefined);
+    sandboxApi.optins().then(o => { if (!cancelled) setOptins(o); }).catch(() => undefined);
+    const sub = sandboxApi.subscribe(s => { if (!cancelled) setSandbox(s); });
+    return () => { cancelled = true; sub.close(); };
+  }, [baseUrl, isConnected, pairingRequired]);
+
+  const rerunSandbox = async () => {
+    setSandboxRunning(true);
+    try { setSandbox(await sandboxApi.run()); } catch { /* the snapshot stays as it was */ }
+    finally { setSandboxRunning(false); }
+  };
   const server = baseUrl.replace(/^https?:\/\//, '');
 
   useEffect(() => {
@@ -110,6 +151,57 @@ export function SettingsScreen() {
               sub={me ? 'Signed in. Sign out here, or revoke it from Settings → Devices on the computer.' : 'Scan the code from Settings → Devices on the computer.'}
               onPress={go('Pair')} />
           </Rows>
+        </Section>
+
+        <Section title="Sandbox" lede={healthSummary(sandbox)}>
+          <Rows label="Sandbox capabilities" testID="sandbox-caps">
+            {sandbox ? Object.entries(sandbox.capabilities).map(([key, cap]) => (
+              <Row key={key} testID={`sandbox-cap-${key}`} status={cap.available ? 'done' : 'failed'}
+                title={CAPABILITY_LABELS[key] ?? key} sub={cap.available ? 'On' : `Off: ${cap.reason}`} />
+            )) : null}
+          </Rows>
+          <Rows label="Sandbox checks" testID="sandbox-checks">
+            {sandbox ? sandbox.checks.map(check => (
+              <Row key={check.id} testID={`sandbox-check-${check.id}`} status={checkStatus(check.status)}
+                title={check.title} sub={check.status === 'ok' || !check.fix ? check.detail : `${check.detail} · ${check.fix}`} />
+            )) : null}
+          </Rows>
+          <Button small variant="secondary" label={sandboxRunning ? 'Checking…' : 'Re-run checks'} loading={sandboxRunning}
+            disabled={!isConnected || sandboxRunning} onPress={rerunSandbox} testID="sandbox-run" />
+        </Section>
+
+        <Section title="Workspace opt-ins" lede="What a workspace's shell always gets. Edit these in Settings → Sandbox on the web.">
+          <Rows>
+            {Object.keys(optins).length === 0 ? (
+              <Row title="No workspace opt-ins" testID="optins-empty" />
+            ) : Object.entries(optins).sort(([a], [b]) => a.localeCompare(b)).map(([folder, o]) => (
+              <Row key={folder} title={folder} testID={`optins-${folder}`}
+                sub={`env: ${o.env.join(', ') || 'none'} · read-only: ${o.ro_paths.join(', ') || 'none'}`} />
+            ))}
+          </Rows>
+        </Section>
+
+        <Section title="Access grants" lede={grants.length ? 'Temporary access an agent asked for. Every grant expires.' : 'No agent has asked for access outside its session.'}>
+          <Rows>
+            {grants.map(g => (
+              <Row key={g.id} testID={`grant-${g.id}`} status={g.status === 'pending' ? 'waiting' : 'done'}
+                title={describeGrant(g)}
+                sub={g.status === 'pending' ? `${g.scope} · ${Math.round(g.seconds / 60)} min · ${g.reason}` : `${g.scope} · ${remainingLabel(g.remaining_seconds)}`} />
+            ))}
+          </Rows>
+          {grants.map(g => g.status === 'pending' ? (
+            <View key={`act-${g.id}`} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              {g.kind === 'path' && g.mode === 'rw' ? (
+                <Button small variant="secondary" label="Approve read-only" disabled={grantBusy === g.id}
+                  onPress={() => decideGrant(g.id, 'approve-ro')} testID={`grant-approve-ro-${g.id}`} />
+              ) : null}
+              <Button small label="Approve" disabled={grantBusy === g.id} onPress={() => decideGrant(g.id, 'approve')} testID={`grant-approve-${g.id}`} />
+              <Button small variant="secondary" label="Deny" disabled={grantBusy === g.id} onPress={() => decideGrant(g.id, 'deny')} testID={`grant-deny-${g.id}`} />
+            </View>
+          ) : (
+            <Button key={`act-${g.id}`} small variant="secondary" label="Revoke" disabled={grantBusy === g.id}
+              onPress={() => decideGrant(g.id, 'revoke')} testID={`grant-revoke-${g.id}`} />
+          ))}
         </Section>
 
         <Section title="Areas" lede="Each area keeps its own settings beside its work.">

@@ -12,7 +12,7 @@ workspace-audit workflow (finding vulnerabilities *in your code*) see
 
 | Defense | Scope | Default | Override |
 | --- | --- | --- | --- |
-| Workspace sandbox | File-touching tools | On when a folder is attached | Bash is unbounded; tighten with hooks |
+| Workspace sandbox | File-touching tools | On, always (no folder = no file access; containers exempt) | Grants widen it for a while; see [sandbox.md](sandbox.md) |
 | Secret-path denylist | File tools + bash arg paths | On, always | Per-session var (bash only) |
 | Output secret scrubber | Scrubbed tool outputs | On, always | None |
 | Tool approval | Write-side tools | Prompts the user | `/yolo` auto-approves; `/set strict_mode true` for stricter |
@@ -24,21 +24,26 @@ workspace-audit workflow (finding vulnerabilities *in your code*) see
 
 ## 1. Workspace sandboxing
 
-Wire-in: `mu/tools/_bounds.py:check_bounds`. Every file-touching tool (`read_file`, `write_file`,
-`apply_diff`, `search_and_replace_file`, `get_chunk`, `search_for_string`, `search_references`,
-`list_dir`, `read_document`) routes through it first.
+Wire-in: `mu/tools/_bounds.py:check_bounds` decides policy; `mu/tools/_confined_io.py` performs
+the I/O. Every file-touching tool (`read_file`, `write_file`, `apply_diff`,
+`search_and_replace_file`, `get_chunk`, `search_for_string`, `search_references`, `list_dir`,
+`read_document`) goes through both.
 
-It runs these steps in order:
+`check_bounds` runs these steps in order:
 
-1. **Secret-path denylist** (unconditional — see §2). Refuses denied paths even with no workspace
-   attached.
-2. **No workspace attached → bypass.** If `folder_context.folders` is empty the check returns
-   `True`. The model can touch anything on disk the secret-path layer doesn't deny.
-3. **Workspace attached → containment check.** The path is resolved with
-   `os.path.abspath(os.path.expanduser(...))` and must start with an attached folder root. `..`
-   traversal is caught because `abspath` normalizes it.
-4. **`.gitignore` filter.** Per-folder `.gitignore` rules prune the candidate set, scoped to that
-   folder.
+1. **Secret-path denylist** (unconditional — see §2).
+2. **Container session → allowed.** The container is the boundary.
+3. **Every other session is closed.** The path must resolve (`realpath`) beneath one of the
+   session's roots: the attached folders. A session with no roots reaches no host files.
+4. **Credential directories.** A path through a directory named `.ssh`, `.gnupg` or `.aws`
+   anywhere inside a root is refused.
+5. **`.gitignore` filter.** Per-folder ignore rules apply, scoped to that folder.
+
+The I/O itself opens the path with `openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)` relative to
+the root (`mu/sandbox/safe_fs.py`). The kernel refuses `..`, absolute paths and symlinks that leave
+the root at open time, so a link swapped in after the check cannot redirect a read or write.
+Writes are atomic and keep the existing file mode. `apply_diff` patches a private copy and writes
+the result back through the same path. Without `openat2` (Linux < 5.6) file tools fail closed.
 
 To use it:
 
@@ -48,19 +53,12 @@ To use it:
 
 Limitations:
 
-- **No workspace, no sandbox.** Without an attached folder, the only file-level protection is the
-  secret-path denylist. Always attach the working folder.
-- **Bash is unbounded.** `bash` and `bash_background` are not gated by `check_bounds`. The model
-  can `cd /tmp && cat /etc/hostname` freely. Bash is the intentional escape hatch; harden it with
-  `.mu/hooks.json` if needed.
-- **Symlinks are not resolved here.** A symlink inside the workspace pointing at `/etc/foo` is
-  accepted by `check_bounds` because `os.path.abspath` doesn't follow links. The secret-path layer
-  uses `realpath` and does catch links to denied basenames, but a link to an arbitrary outside
-  path is allowed.
-- **No write quota.** A model that fills the workspace with garbage succeeds unless plan mode or an
-  approval rejection intervenes.
-- **Containment uses `startswith`.** Attaching `/home/me/proj` leaves `/home/me/proj-backup` out of
-  bounds; a sibling `proj2` is correctly rejected.
+- **No folder, no file access.** Before this change a session without attached folders could reach
+  any non-secret host path. It now reaches nothing.
+- **Shells run in the session sandbox.** `bash` and `bash_background` in chat and workspace
+  sessions run under bubblewrap with the same roots, and fail closed without it. See
+  [sandbox.md](sandbox.md) for the shell, network, opt-ins and access grants.
+- **No write quota on workspace folders.** Quotas (`safe_fs.Quota`) are for session scratch roots.
 
 ## 2. Secret-material protection
 
@@ -290,8 +288,16 @@ reached off-host, **every non-loopback client must be a paired device**.
   closes within about two seconds.
 - **Not for the AI.** No pairing or device action is a tool. Like node policy, these are
   operator-only.
+- **Sandbox principal.** A sandboxed shell reaches the GUI only through a port grant, which
+  forwards to a read-only listener (`mu/sandbox/mu_proxy.py`), never to the GUI itself. The
+  listener allows GET and HEAD, refuses WebSockets and operator surfaces (devices, CSRF, providers,
+  security, orchestration, sandbox, settings, pairing, job publish), strips cookies and
+  `Authorization`, and tags each request with `X-Mu-Sandbox-Grant`. `SandboxPrincipalGate`
+  (`mu/gui/sandbox_principal.py`) answers 403 to a tagged request unless it names a live port
+  grant and passes the same rules. The listener closes when the grant ends.
 
-Tests: `tests/gui/test_device_pairing.py`, `tests/containers/test_container_access_scope.py`.
+Tests: `tests/gui/test_device_pairing.py`, `tests/containers/test_container_access_scope.py`,
+`tests/gui/test_sandbox_principal.py`.
 
 ## What this does not protect against
 
@@ -345,7 +351,7 @@ deliberately.
 
 | Defense | Source |
 | --- | --- |
-| Workspace sandbox | `mu/tools/_bounds.py:check_bounds` |
+| Workspace sandbox | `mu/tools/_bounds.py:check_bounds`, `mu/tools/_confined_io.py`, `mu/sandbox/safe_fs.py` |
 | Secret-path denylist | `mu/security/secret_paths.py:is_denied_path` |
 | Bash secret guard | `mu/agent/secret_guard.py` |
 | Output scrubber | `mu/security/secret_paths.py:redact_secrets` |
@@ -355,6 +361,7 @@ deliberately.
 | Hook registry / loader | `mu/agent/hooks.py`, `mu/agent/hooks_config.py` |
 | Security audit engine | `mu/security/engine.py` |
 | Device pairing | `mu/gui/devices.py`, `mu/gui/routers/devices.py`, `mu/gui/devices_cli.py` |
+| Session sandbox (shell, network, grants) | `mu/sandbox/`, `mu/gui/sandbox_principal.py` — see [sandbox.md](sandbox.md) |
 
 Tests: `tests/tools/test_secret_paths.py`, `tests/tools/test_secret_scrubber.py`,
 `tests/tools/test_bash_secret_guard.py`, `tests/agent/test_mu_spawn_agent.py` (depth cap, plan-mode

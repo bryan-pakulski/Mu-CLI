@@ -138,3 +138,17 @@ test('groups loaded families above unloaded ones, each group collapsible', async
     sessions.list = sessions.list.map(s => ({ ...s, is_loaded: false }));
     assert.deepEqual(names(sessions.groups().map(g => g.key)), ['unloaded']);
 });
+
+test('session and thread rows say how long ago they were last active', async t => {
+    const now = Date.now() / 1000;
+    const { sessions } = await sessionsStore(t, [
+        { name: 'fresh', thread_parent: '', modified_unix: now - 20 },
+        { name: 'old', thread_parent: '', modified_unix: now - 3 * 86400 },
+        { name: 'older-thread', thread_parent: 'old', thread_title: 'Idea', modified_unix: now - 16 * 86400 },
+        { name: 'never', thread_parent: '' },
+    ]);
+    const when = Object.fromEntries(sessions.rows().map(s => [s.name, sessions.when(s)]));
+    assert.deepEqual({ ...when }, { fresh: 'just now', old: '3d ago', 'older-thread': '2w ago', never: '' });
+    const at = n => sessions.relativeTime(now - n, now);
+    assert.deepEqual([at(300), at(3 * 3600), at(90 * 86400), at(400 * 86400)], ['5m ago', '3h ago', '3mo ago', '1y ago']);
+});

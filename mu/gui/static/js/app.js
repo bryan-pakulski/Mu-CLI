@@ -2098,6 +2098,21 @@ document.addEventListener("alpine:init", () => {
             if (!chat.currentName && this.current) chat.focus(this.current);
         },
         isLoaded(name) { return (this.loaded || []).includes(name); },
+        // How long ago a session or thread last changed, so old conversations stand out.
+        // Same format as the Android app: just now, 5m, 3h, 3d, 2w, 4mo, 1y ago.
+        relativeTime(ts, now = Date.now() / 1000) {
+            if (!ts) return "";
+            const s = Math.max(0, Math.round(now - Number(ts)));
+            if (s < 45) return "just now";
+            if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m ago`;
+            if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+            const days = Math.floor(s / 86400);
+            if (days < 14) return `${days}d ago`;
+            if (days < 60) return `${Math.floor(days / 7)}w ago`;
+            if (days < 365) return `${Math.floor(days / 30)}mo ago`;
+            return `${Math.floor(days / 365)}y ago`;
+        },
+        when(s) { return this.relativeTime(s && s.modified_unix); },
         // Sessions with their threads: a thread lists beneath its group's
         // root session (the server's thread_parent), never as a session.
         get tree() {
@@ -3490,6 +3505,114 @@ ${problem.text}`, "error", 16000);
             if (confirmFirst && !window.confirm("Turn off plan mode? The agent will be able to edit files and run write tools again.")) return;
             await this.set(false);
         },
+    });
+
+    // Sandbox health (mu/sandbox/health.py) for the session header: a chat or workspace
+    // session names what its sandbox has turned off, e.g. "network off: pasta not installed".
+    Alpine.store("sandbox", {
+        snapshot: null,
+        async load() {
+            try {
+                const r = await fetch("/api/sandbox/health");
+                if (r.ok) this.snapshot = await r.json();
+            } catch (e) { console.error("sandbox.load", e); }
+        },
+        degraded(sessionType) {
+            if (!["chat", "workspace"].includes(sessionType || "workspace")) return "";
+            const caps = (this.snapshot && this.snapshot.capabilities) || {};
+            const needed = sessionType === "chat" ? ["file_tools", "bash", "network"] : ["bash", "network"];
+            const off = needed.filter(k => caps[k] && !caps[k].available);
+            if (!off.length) return "";
+            const first = caps[off[0]];
+            return `Sandboxed · ${off.map(k => k.replace("_", " ")).join(", ")} off: ${first.reason || "see Settings → Sandbox"}`;
+        },
+
+        // Access grants (mu/sandbox/grants.py). Agents only ask (request_access); every
+        // decision here is the operator's. Scope = session name.
+        grants: [],
+        async loadGrants() {
+            try {
+                const r = await fetch("/api/sandbox/grants");
+                if (r.ok) this.grants = (await r.json()).grants || [];
+            } catch (e) { console.error("sandbox.loadGrants", e); }
+        },
+        grantsFor(scope, status) {
+            return this.grants.filter(g => g.scope === scope && g.status === status);
+        },
+        upsertGrant(grant) {
+            const rest = this.grants.filter(g => g.id !== grant.id);
+            this.grants = ["pending", "active"].includes(grant.status) ? [...rest, grant] : rest;
+        },
+        describe(g) {
+            const what = g.kind === "ssh" ? "SSH agent, config read-only" : g.kind === "port" ? `port ${g.target}` : g.target;
+            return `${what} · ${g.kind === "path" ? (g.mode === "rw" ? "read-write" : "read-only") : g.kind}`;
+        },
+        remaining(g) {
+            const s = Math.max(0, Math.round((g.expires_at ? g.expires_at * 1000 - Date.now() : (g.seconds || 0) * 1000) / 1000));
+            return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`;
+        },
+        async decide(id, action, body) {
+            try {
+                const token = (await (await fetch("/api/csrf", { credentials: "same-origin" })).json()).token;
+                const r = await fetch(`/api/sandbox/grants/${encodeURIComponent(id)}/${action}`, {
+                    method: "POST", credentials: "same-origin",
+                    headers: { "x-mucli-csrf": token, "content-type": "application/json" },
+                    body: JSON.stringify(body || {}),
+                });
+                const data = await r.json();
+                if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+                this.upsertGrant(data);
+                window.WashSheet?.close();
+                return data;
+            } catch (e) { window.WashToast?.show(e.message, "danger"); return null; }
+        },
+        review(grant, event) {
+            if (!window.WashSheet) return;
+            const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+            const body = document.createElement("div");
+            const minutes = Math.round((grant.seconds || 900) / 60);
+            body.innerHTML = `
+                <p>${esc(grant.reason)}</p>
+                <form class="w-form" data-grant-form>
+                    ${grant.kind === "path" ? `
+                    <label class="w-field"><span class="w-field__label">Folder (a subfolder narrows it)</span><input class="w-input" name="target" value="${esc(grant.target)}"></label>
+                    <label class="w-field"><span class="w-field__label">Access</span><select class="w-input" name="mode">
+                        <option value="ro"${grant.mode === "ro" ? " selected" : ""}>Read-only</option>
+                        ${grant.mode === "rw" ? '<option value="rw" selected>Read-write</option>' : ""}
+                    </select></label>` : ""}
+                    <label class="w-field"><span class="w-field__label">Minutes (up to ${minutes})</span><input class="w-input" type="number" name="minutes" min="1" max="${minutes}" value="${minutes}"></label>
+                    <div class="w-btn-row">
+                        <button type="submit" class="w-btn" data-variant="primary">Allow</button>
+                        <button type="button" class="w-btn" data-variant="secondary" data-grant-deny>Deny</button>
+                    </div>
+                </form>`;
+            const form = body.querySelector("[data-grant-form]");
+            form.addEventListener("submit", ev => {
+                ev.preventDefault();
+                const f = new FormData(form);
+                this.decide(grant.id, "approve", {
+                    duration_minutes: Number(f.get("minutes")) || undefined,
+                    mode: f.get("mode") || undefined,
+                    target: f.get("target") || undefined,
+                });
+            });
+            body.querySelector("[data-grant-deny]").addEventListener("click", () => this.decide(grant.id, "deny"));
+            window.WashSheet.open({
+                title: `Access request · ${grant.kind}`,
+                state: esc(this.describe(grant)),
+                body,
+                from: event && event.currentTarget,
+                focus: true,
+            });
+        },
+    });
+    window.addEventListener("mu:sandbox-health", ev => { Alpine.store("sandbox").snapshot = ev.detail; });
+    window.addEventListener("mu:sandbox-grant", ev => {
+        const { event, grant } = ev.detail || {};
+        if (!grant) return;
+        const store = Alpine.store("sandbox");
+        store.upsertGrant(grant);
+        if (event === "request") window.WashToast?.show(`Access requested: ${store.describe(grant)}`, "attention");
     });
 
     Alpine.store("yolo", {
@@ -6620,6 +6743,16 @@ function routeEvent(ev) {
             }
             break;
         }
+        case "sandbox_grant": {
+            // A grant was requested, decided or ended (mu/sandbox/grants.py).
+            window.dispatchEvent(new CustomEvent("mu:sandbox-grant", { detail: data }));
+            break;
+        }
+        case "sandbox_health": {
+            // Host-wide: the sandbox health snapshot changed (re-run or startup probe).
+            window.dispatchEvent(new CustomEvent("mu:sandbox-health", { detail: data }));
+            break;
+        }
         case "job_attention": {
             // Session-agnostic push from the job controller: a job entered
             // or left a human-attention state. Update the badge and toast
@@ -7602,6 +7735,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // The plan (work items) is shown above the composer in every mode.
     Alpine.store("workPlan").load();
     Alpine.store("yolo").load();
+    Alpine.store("sandbox").load();
+    Alpine.store("sandbox").loadGrants();
     Alpine.store("planMode").load();
     Alpine.store("effort").load();
     Alpine.store("skills").load();

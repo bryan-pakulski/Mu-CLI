@@ -28,6 +28,7 @@ import { Pressable } from '../../ui/Pressable';
 import { NewSessionSheet } from '../NewSessionSheet';
 import { NewThreadSheet } from '../NewThreadSheet';
 import { sortSessions } from '../SessionStatusBadge';
+import { relativeTime } from '../../ui/relativeTime';
 
 const ACTIVE_THREAD: ThreadStatus[] = ['running', 'waiting_peer', 'awaiting_approval'];
 
@@ -303,7 +304,7 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
     const state = waiting ? 'needs you' : session.is_busy ? 'working' : '';
     const rows = [
       <DrawerRow key={session.name} testID={`session-${session.name}`} status={sessionSign(session, active, needsYou)}
-        title={session.name} toggle={toggle} selected={active}
+        title={session.name} toggle={toggle} selected={active} when={relativeTime(session.modified_unix) || undefined}
         sub={switching === session.name ? 'Opening…' : [session.session_type || 'workspace', family.length ? `${family.length} thread${family.length === 1 ? '' : 's'}` : '', state].filter(Boolean).join(' · ')}
         accessibilityLabel={`${session.name}${active ? ', open' : ''}${waiting ? ', needs you' : session.is_busy ? ', working' : ''}`}
         onPress={() => void open(session.name)} onLongPress={() => sessionMenu(session)} />,
@@ -319,7 +320,8 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
       return (
         <DrawerRow key={child.name} testID={`thread-${child.name}`} thread
           status={roster && !childWaiting ? threadSign(roster.status) : sessionSign(child, open_, needsYou)}
-          title={title} selected={open_} when={unread > 0 ? `${unread} new` : undefined}
+          title={title} selected={open_}
+          when={[unread > 0 ? `${unread} new` : '', relativeTime(child.modified_unix)].filter(Boolean).join(' · ') || undefined}
           sub={switching === child.name ? 'Opening…' : [childState, roster?.current_goal].filter(Boolean).join(' · ')}
           accessibilityLabel={`${title}, thread of ${session.name}${open_ ? ', open' : ''}${childState ? `, ${childState}` : ''}${unread ? `, ${unread} unread` : ''}`}
           onPress={() => void open(child.name)} onLongPress={() => threadMenu(child)} />

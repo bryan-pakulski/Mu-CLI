@@ -1,0 +1,129 @@
+# Session sandbox
+
+Chat and workspace sessions run their file tools and shell inside a sandbox. The sandbox sees only the session's own folders. Everything else on the computer is hidden unless you opt in or approve a temporary grant.
+
+## What each session can reach
+
+| Session | Files | Shell | Network |
+|---|---|---|---|
+| Chat | Its scratch folder | Sandboxed, scratch folder writable | Internet only |
+| Workspace | Attached folders | Sandboxed, attached folders writable | Internet only |
+| Container | The whole container | Runs in the container | The container's |
+| Orchestration | Attached folders | Runs on the host | Host network |
+
+Container sessions and job stages are not wrapped again: the container is the boundary.
+
+## Chat scratch folder
+
+- Each chat session gets `~/.mucli/sessions/<name>/scratch`. It's created on first use and deleted with the session.
+- Chat gets `read_file`, `get_chunk`, `write_file`, `search_and_replace_file`, `list_dir`, `search_for_string`, `bash` and `bash_background` (with status, logs, kill and list).
+- The folder holds up to 50 GiB. There's no file-count or per-file limit.
+
+## File tools
+
+- A path must sit beneath one of the session's roots: attached folders, the chat scratch folder, or an active folder grant.
+- Files are opened with `openat2(RESOLVE_BENEATH)`. The kernel refuses `..`, absolute paths and symlinks that leave the root, even if a link is swapped in after the check.
+- Folders named `.ssh`, `.gnupg` or `.aws` are refused anywhere inside a root. The secret-path denylist and `.gitignore` rules still apply.
+- `read_document` and the browser snapshot tool read local files the same way. The browser never opens a `file://` URL itself.
+
+## Shell
+
+Every command runs in bubblewrap (`bwrap`):
+
+- **Writable:** the attached folders (or the scratch folder).
+- **Read-only:** `/usr`, `/opt`, a few files in `/etc`, your toolchains from `PATH` (`~/.pyenv`, `~/.cargo` with `~/.rustup`, `~/.local/bin`), and `~/.gitconfig`.
+- **Home:** a private folder per session, `~/.mucli/sessions/<name>/sandbox-home`.
+- **Environment:** only `PATH`, `LANG`, `LC_ALL` and `TZ`, plus opted-in variables. API keys never get in.
+- **Hidden:** the rest of your home and the host. Secret files inside writable folders are masked.
+- **Locked down:** new namespaces for everything, a seccomp filter (no `ptrace`, `mount`, `bpf`, new user namespaces and similar), and a process group killed on timeout.
+- **codex** (`best_of_codex`, self-review) runs in the same sandbox with the repo read-only.
+
+## Network
+
+Commands get internet access through `pasta` when the network health check passes. Otherwise they get no network.
+
+Before the command starts, these destinations are made unreachable:
+
+- host loopback, including Mu's own port;
+- private ranges (`10/8`, `172.16/12`, `192.168/16`), `100.64/10` and `169.254/16`, which covers cloud metadata;
+- every subnet the host is on, such as your LAN and the Docker bridge.
+
+DNS goes through a single forwarded address. The sandbox is IPv4 only. If the network can't be locked down, the command fails instead of running open.
+
+## Standing opt-ins
+
+Use these for things a workspace always needs, such as your orchestration config.
+
+- Set them in **Settings → Sandbox → Workspace opt-ins**: a workspace folder, environment variable names, and read-only folders.
+- They apply only to that workspace's shell. Variable values are read from your computer when each command runs.
+- Refused: provider API keys, secret locations, credential folders, `/`, your home folder, and Mu's state folder.
+- They're stored in Mu's state folder (`sandbox/workspace_optins.json`), which tools can't reach. No tool can change them.
+
+## Access grants
+
+For anything else, the agent asks and you decide.
+
+1. The agent calls `request_access` with a kind, a target, a mode, a duration and a reason.
+   - `path`: a folder, read-only or read-write.
+   - `ssh`: the SSH agent socket, plus `config` and `known_hosts` read-only. Private keys are never shared.
+     Mu finds the agent through `SSH_AUTH_SOCK` or the standard per-user sockets (`$XDG_RUNTIME_DIR/ssh-agent.socket`, `gcr/ssh`). A socket counts only if you own it and it answers as an agent. Mu never starts an agent or loads keys.
+   - `port`: one host port on `127.0.0.1`.
+2. The request waits for you on the web (session header), on Android (Settings → Sandbox access), or in the terminal (`/grants`).
+3. You approve, narrow (read-only, shorter, a subfolder) or deny it. You can never widen it.
+4. The grant applies from the agent's next command.
+
+Rules:
+
+- Only you can decide. This holds in YOLO mode too; the tool and the AI can't approve.
+- Grants last 15 minutes by default and 8 hours at most. They're kept in memory only, so a restart ends them all.
+- Expiry or revoke takes effect on the next command. Background commands that used the grant are killed.
+- Every request, decision and end is written to `grants_audit.jsonl` in Mu's state folder.
+
+### Mu's own port
+
+A grant for Mu's GUI port never connects to Mu directly. It goes to a read-only listener that:
+
+- allows `GET` and `HEAD` only, and refuses websockets;
+- refuses devices, pairing, CSRF, providers, security, orchestration, sandbox, job publishing and job settings;
+- strips cookies and `Authorization`, and tags each request with its grant;
+- closes when the grant ends.
+
+The GUI checks the tag again and refuses any request whose grant isn't active, or that breaks the same rules.
+
+## Health checks
+
+`mu/sandbox/health.py` checks bwrap, user namespaces, seccomp, `openat2`, a real sandbox run with an escape attempt, `pasta`, the SSH agent, and session storage.
+
+The results turn capabilities on or off:
+
+| Capability | Needs |
+|---|---|
+| File tools | `openat2`, storage |
+| Shell | file tools, bwrap, user namespaces, seccomp, the smoke run |
+| Network | shell, `pasta` |
+| SSH | shell, an SSH agent socket |
+
+Where you see them:
+
+- **Web:** Settings → Sandbox, with a Re-run button. The session header names what's off.
+- **Android:** Settings → Sandbox.
+- **Terminal:** `/sandbox health` and `/sandbox health run`, plus a notice at startup.
+
+## Fails closed
+
+| Missing | Effect |
+|---|---|
+| `openat2` | No file tools in chat; file tools refuse every path |
+| bwrap, user namespaces or seccomp | No shell in chat; workspace `bash` refuses to run |
+| `pasta` | Commands get no network; port grants do nothing |
+| SSH agent | SSH grants are refused. The check says why (no socket, stale `SSH_AUTH_SOCK`, not an agent, no keys) and how to fix it: `systemctl --user enable --now ssh-agent.socket`, then `ssh-add` |
+| Network lockdown fails | The command fails |
+
+The sandbox never falls back to a plain host shell.
+
+## Known gaps
+
+- A port grant for the orchestration endpoint port connects directly instead of through the read-only listener.
+- codex can write its own login folder (`~/.codex`) inside its sandbox.
+- The health checks don't yet test the network lockdown itself.
+- Docker access from a sandbox isn't supported.

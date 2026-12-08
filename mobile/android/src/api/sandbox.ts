@@ -1,0 +1,117 @@
+// Sandbox health (mu/sandbox/health.py; mu/gui/routers/sandbox.py): the same snapshot as
+// Settings → Sandbox on the web and `/sandbox health` in the terminal. A failed check turns its
+// capability off, and the reason says why.
+
+import { api } from './client';
+import { subscribeToKind, type SSESubscription } from './sse';
+
+export type SandboxCheckStatus = 'ok' | 'warn' | 'fail';
+
+export interface SandboxCheck {
+  id: string;
+  title: string;
+  status: SandboxCheckStatus;
+  detail: string;
+  fix: string;
+}
+
+export interface SandboxCapability {
+  available: boolean;
+  reason: string;
+}
+
+export interface SandboxHealth {
+  checks: SandboxCheck[];
+  capabilities: Record<string, SandboxCapability>;
+  checked_at?: number;
+}
+
+export const CAPABILITY_LABELS: Record<string, string> = {
+  file_tools: 'File tools',
+  bash: 'Shell',
+  network: 'Network',
+  ssh: 'SSH',
+};
+
+/** Vocabulary status for a check row. */
+export function checkStatus(status: SandboxCheckStatus): 'done' | 'waiting' | 'failed' {
+  return status === 'ok' ? 'done' : status === 'warn' ? 'waiting' : 'failed';
+}
+
+/** One sentence for the section lede: everything on, or what is off. */
+export function healthSummary(snap: SandboxHealth | null): string {
+  if (!snap) return 'Checking…';
+  const off = Object.entries(snap.capabilities).filter(([, c]) => !c.available);
+  if (!off.length) return 'Everything the sandbox needs is installed and working.';
+  return `Off: ${off.map(([k]) => CAPABILITY_LABELS[k] ?? k).join(', ')}.`;
+}
+
+// Access grants (mu/sandbox/grants.py). Agents only ask; every decision is the operator's.
+export type GrantStatus = 'pending' | 'active' | 'denied' | 'expired' | 'revoked';
+
+export interface SandboxGrant {
+  id: string;
+  scope: string;
+  kind: 'path' | 'ssh' | 'port';
+  target: string;
+  mode: 'ro' | 'rw';
+  seconds: number;
+  reason: string;
+  status: GrantStatus;
+  expires_at?: number | null;
+  remaining_seconds: number;
+}
+
+export interface GrantDecision {
+  mode?: 'ro' | 'rw';
+  duration_minutes?: number;
+  target?: string;
+}
+
+/** What the grant reaches, in one phrase. */
+export function describeGrant(g: SandboxGrant): string {
+  if (g.kind === 'ssh') return 'SSH agent, config read-only';
+  if (g.kind === 'port') return `Port ${g.target}`;
+  return `${g.target} · ${g.mode === 'rw' ? 'read-write' : 'read-only'}`;
+}
+
+export function remainingLabel(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s >= 3600) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min left`;
+  if (s >= 60) return `${Math.round(s / 60)} min left`;
+  return `${s} s left`;
+}
+
+export const grantsApi = {
+  list: () => api.get<{ grants: SandboxGrant[] }>('/api/sandbox/grants').then(r => r.grants ?? []),
+  approve: (id: string, decision: GrantDecision = {}) =>
+    api.post<SandboxGrant>(`/api/sandbox/grants/${encodeURIComponent(id)}/approve`, decision),
+  deny: (id: string) => api.post<SandboxGrant>(`/api/sandbox/grants/${encodeURIComponent(id)}/deny`),
+  revoke: (id: string) => api.post<SandboxGrant>(`/api/sandbox/grants/${encodeURIComponent(id)}/revoke`),
+  /** Every request, decision and expiry, from any plane. */
+  subscribe: (onGrant: (grant: SandboxGrant, event: string) => void): SSESubscription =>
+    subscribeToKind('sandbox_grant', data =>
+      onGrant(data.grant as unknown as SandboxGrant, String(data.event ?? ''))),
+};
+
+/** Replace or add a grant, newest first; ended grants drop out. */
+export function mergeGrant(list: SandboxGrant[], grant: SandboxGrant): SandboxGrant[] {
+  const rest = list.filter(g => g.id !== grant.id);
+  return grant.status === 'pending' || grant.status === 'active' ? [grant, ...rest] : rest;
+}
+
+/** Standing per-workspace opt-ins (mu/sandbox/optins.py). Edited in web Settings only. */
+export interface WorkspaceOptIns {
+  env: string[];
+  ro_paths: string[];
+}
+
+export const sandboxApi = {
+  get: () => api.get<SandboxHealth>('/api/sandbox/health'),
+  optins: async (): Promise<Record<string, WorkspaceOptIns>> =>
+    (await api.get<{ workspaces: Record<string, WorkspaceOptIns> }>('/api/sandbox/optins')).workspaces ?? {},
+  run: () => api.post<SandboxHealth>('/api/sandbox/health/run'),
+  /** Live snapshots pushed after any re-run (web, terminal or this app). */
+  subscribe: (onSnapshot: (snap: SandboxHealth) => void): SSESubscription =>
+    subscribeToKind('sandbox_health', data => onSnapshot(data as unknown as SandboxHealth)),
+};

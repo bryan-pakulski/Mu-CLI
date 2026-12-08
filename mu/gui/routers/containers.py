@@ -567,6 +567,17 @@ async def worker_event(
             # Observability mirroring is best-effort; never reject a worker
             # callback or interrupt the underlying model turn.
             pass
+    if session_name and event.get("kind") == "interim_delivered":
+        # Guidance the host forwarded joined the worker's turn: drop the host copies so
+        # they do not also run as a continuation turn.
+        from mu.session.interim import inbox_for
+
+        try:
+            inbox = inbox_for(request.app.state.session_by_name(session_name))
+            for item in event.get("items") or []:
+                inbox.cancel(str(item.get("id") or ""))
+        except Exception:  # noqa: BLE001 - the reloaded history settles it (drop_delivered)
+            pass
     if session_name:
         busy = request.app.state.session_busy_for(session_name)
         if event.get("kind") in {

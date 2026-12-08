@@ -571,44 +571,6 @@ def run_turn(session, text, *, origin="user"):
             logger.info("Turn roll (deferred): anchor %d -> %d.", _roll["anchor_before"], _roll["anchor_after"])
     except Exception as exc:  # noqa: BLE001
         logger.debug("Deferred turn roll skipped: %s", exc)
-    # Round-51 T7: trim oversized restored history BEFORE the first request.
-    # The traced 517-iter run resumed with L5 at 300k (another at 795k,
-    # above the 580k configured limit) because restore hydrated saved
-    # history unbounded — a resumed session's first request could already
-    # exceed the provider window. Fold overflow into the rolling summary
-    # via the existing compaction path instead of silently truncating; log
-    # loudly when the trim fires.
-    try:
-        from mu.session.budgets import (
-            drift_corrected_context_limit,
-            resolve_keep_recent,
-            resolve_response_reserve,
-        )
-        _sm = session.session_manager
-        _pre_len = len(getattr(_sm, "history", []) or [])
-        if _pre_len:
-            _tokens = _sm.estimate_runtime_history_tokens()
-            _limit = drift_corrected_context_limit(session)
-            _reserve = resolve_response_reserve(session)
-            _budget = max(1024, _limit - _reserve)
-            if _tokens > _budget:
-                _sm._pending_compaction_kind = "restore_trim"
-                _sm._pending_compaction_iter = 0
-                _sm.roll_history_summary_to_token_budget(
-                    _budget,
-                    keep_recent=max(4, int(resolve_keep_recent(session))),
-                    provider=session.provider,
-                )
-                _post = _sm.estimate_runtime_history_tokens()
-                logger.warning(
-                    "Restore trim: restored history estimated %d tokens "
-                    "(limit %d, reserve %d). Compacted to %d tokens, "
-                    "%d -> %d messages.",
-                    _tokens, _limit, _reserve, _post, _pre_len,
-                    len(getattr(_sm, "history", []) or []),
-                )
-    except Exception:
-        logger.debug("restore trim skipped", exc_info=True)
     # Staleness decay (self-management): advance the memory turn counter
     # once per turn, then demote ACTIVE task-memory entries not hit in the
     # last `memory_stale_after_turns` turns to STALE. This keeps the active
@@ -681,7 +643,8 @@ def run_turn(session, text, *, origin="user"):
     # The user's text is saved verbatim: mode guidance lives in the mode prompt
     # and volatile mode state in the request-only turn context (mode capsule).
     effective_text = text
-    if origin == "user" and text:
+    # Guidance that continues a task can answer its open blockers too.
+    if origin in ("user", "interim") and text:
         _resolve_blockers_from_message(session, text)
     # Auto-pin session_goal if unset and text is a substantial user
     # message (not a slash command, not empty, >10 chars).
@@ -693,13 +656,22 @@ def run_turn(session, text, *, origin="user"):
         raw_text = str(text or "").strip()
         if raw_text and len(raw_text) > 10 and not raw_text.startswith("/"):
             session.variables["session_goal"] = raw_text
+    # Guidance that arrived after the previous turn's last delivery point continues that
+    # turn's task (mu.session.interim): the task, not the guidance, is the turn's goal.
+    steers = ""
+    if origin == "interim":
+        from mu.session.interim import current_task
+
+        steers = current_task(session)
+        if steers and not str(session.variables.get("session_goal", "") or "").strip():
+            session.variables["session_goal"] = steers
     if origin == "user" and active_mode == "loop":
         _start_mission_from_message(session, text)
     elif active_mode != "loop":
         _pause_mission_outside_loop(session)
     # Mode-agnostic: every turn, mirror the pinned session_goal into
     # task_memory so it survives history compaction.
-    if origin == "user":
+    if origin in ("user", "interim"):
         session._ensure_session_goal_persistence()
     if effective_text:
         parts.append({"type": "text", "text": effective_text})
@@ -709,8 +681,10 @@ def run_turn(session, text, *, origin="user"):
         "parts": parts,
         "timeline_id": "turn-" + uuid.uuid4().hex,
         "origin": origin,
-        "synthetic": origin != "user",
+        "synthetic": origin not in ("user", "interim"),
     }
+    if origin == "interim":
+        new_user_message.update({"interim": True, "interim_late": True, "steers": steers})
     if getattr(session, "_thread_turn_id", None):
         new_user_message["timeline_id"] = session._thread_turn_id
 
@@ -969,9 +943,10 @@ def run_turn(session, text, *, origin="user"):
     session.session_manager._compact_focus = (
         session.variables.get("compact_focus") or ""
     )
-    # Use the same bounded working-history policy at turn start and on
-    # subsequent provider calls. New work can trigger another roll without
-    # waiting for this (potentially thousand-iteration) turn to finish.
+    # Use the projected working history even on the first turn after restore.
+    # Saved tool payloads can be much larger than their provider projection.
+    # The request preflight below still enforces the hard limit with the new
+    # user message, system prompt and tool schemas included.
     from mu.agent.compactor import _compact_history
 
     session._compacted_this_turn = False

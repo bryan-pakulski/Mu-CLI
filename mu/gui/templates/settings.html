@@ -16,6 +16,7 @@
         <ul class="w-rows mu-settings-index">
             <li class="w-row"><a class="w-row__main" href="#set-appearance"><span class="w-row__title">Appearance</span><span class="w-row__sub">Theme, light or dark, text size, decoration</span></a></li>
             <li class="w-row"><a class="w-row__main" href="#set-areas"><span class="w-row__title">Areas</span><span class="w-row__sub">Chat, Work, Orchestration, pricing</span></a></li>
+            <li class="w-row"><a class="w-row__main" href="#set-sandbox"><span class="w-row__title">Sandbox</span><span class="w-row__sub">What chat and workspace shells can use on this computer</span></a></li>
             <li class="w-row"><a class="w-row__main" href="#set-devices"><span class="w-row__title">Devices</span><span class="w-row__sub">Pair a phone; paired devices</span></a></li>
             <li class="w-row"><a class="w-row__main" href="#set-keys"><span class="w-row__title">Keyboard</span><span class="w-row__sub">Shortcuts and the palette</span></a></li>
         </ul>
@@ -136,6 +137,28 @@
         </div>
     </section>
 
+    {#- Sandbox health (mu/sandbox/health.py): each component the session sandbox needs. A failed
+        check turns its capability off, so sessions fail closed. -#}
+    <section class="w-formsection" aria-labelledby="set-sandbox" data-sandbox-health>
+        <header class="w-formsection__head"><h2 class="w-formsection__title" id="set-sandbox">Sandbox</h2><p class="w-formsection__lede" data-sandbox-state>Checking…</p></header>
+        <div class="w-formsection__body">
+            <ul class="w-rows" data-sandbox-caps aria-label="Sandbox capabilities"></ul>
+            <ul class="w-rows" data-sandbox-checks aria-label="Sandbox checks"></ul>
+            <div class="w-btn-row"><button type="button" class="w-btn" data-variant="secondary" data-sandbox-run>Re-run checks</button></div>
+            {#- Standing opt-ins (mu/sandbox/optins.py): set here only, never by a tool. Provider keys,
+                secret locations, / , $HOME and Mu's state directory are refused. -#}
+            <h3 class="w-formsection__subtitle">Workspace opt-ins</h3>
+            <p class="w-formsection__lede">Environment variables and read-only folders a workspace's shell always gets. Provider keys and secret locations are refused.</p>
+            <ul class="w-rows" data-optins-list aria-label="Workspace opt-ins"></ul>
+            <form class="w-form" data-optins-form>
+                <label class="w-field"><span class="w-field__label">Workspace folder</span><input class="w-input" name="folder" required placeholder="/home/you/project"></label>
+                <label class="w-field"><span class="w-field__label">Environment variables</span><input class="w-input" name="env" placeholder="MU_ORCH_URL, KUBECONFIG"></label>
+                <label class="w-field"><span class="w-field__label">Read-only folders (one per line)</span><textarea class="w-input" name="ro_paths" rows="3" placeholder="/home/you/.config/mucli-orch"></textarea></label>
+                <div class="w-btn-row"><button type="submit" class="w-btn" data-variant="secondary">Save opt-ins</button></div>
+            </form>
+        </div>
+    </section>
+
     <section class="w-formsection" aria-labelledby="set-keys">
         <header class="w-formsection__head"><h2 class="w-formsection__title" id="set-keys">Keyboard</h2><p class="w-formsection__lede">Everything is a key away; the palette finds the rest.</p></header>
         <div class="w-formsection__body">
@@ -153,6 +176,7 @@
     </div>
 </div>
 <script src="/static/js/settings_devices.js" defer></script>
+<script src="/static/js/sandbox_health.js" defer></script>
 <script>
 /* The index follows the section in view; links scroll inside the main pane. */
 (function () {

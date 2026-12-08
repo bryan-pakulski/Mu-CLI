@@ -14,7 +14,6 @@ import os
 import pytest
 
 from mu.session.session import Session, SessionManager
-from mu.workspace.folder_context import FolderContext
 from mu.agent.hooks import HookContext, HookSpec, default_registry
 from providers.base import LLMProvider, MessagePart, ProviderResponse
 
@@ -35,9 +34,9 @@ def session(tmp_path, monkeypatch):
     monkeypatch.setattr("utils.config.HISTORY_DIR", str(tmp_path / "history"))
     sm = SessionManager()
     sess = Session(_Provider("dummy"), False, "system", sm)
-    fc = FolderContext()
-    fc.add_folder(str(tmp_path))
-    sess.folder_context = fc
+    # The turn loop's sync_runtime_state() takes folder_context from the manager.
+    sm.folder_context.add_folder(str(tmp_path))
+    sess.sync_runtime_state()
     return sess
 
 
@@ -295,9 +294,9 @@ def test_send_message_exits_cleanly_with_hook_aborted_status(tmp_path, monkeypat
     monkeypatch.setattr("utils.config.HISTORY_DIR", str(tmp_path / "history"))
     sm = SessionManager()
     sess = Session(_Provider("dummy"), False, "system", sm)
-    fc = FolderContext()
-    fc.add_folder(str(tmp_path))
-    sess.folder_context = fc
+    # The turn loop's sync_runtime_state() takes folder_context from the manager.
+    sm.folder_context.add_folder(str(tmp_path))
+    sess.sync_runtime_state()
     sess.agentic = True
 
     default_registry.add(

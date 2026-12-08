@@ -11,11 +11,13 @@ import asyncio
 import ctypes
 import json
 import threading
+from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
 
+from mu.gui.async_utils import run_sync_responsive
 from mu.session.manager import SessionUnreadableError
 from utils.logger import logger
 from utils.revision import js_safe_revision
@@ -350,7 +352,7 @@ async def send_message(request: Request, payload: Dict[str, Any]):
             with lock:
                 return handle_command(session, text, allow_prompt=False)
 
-        result = await asyncio.to_thread(_run_cmd)
+        result = await run_sync_responsive(_run_cmd)
         await bus.publish(
             {"kind": "command_result", "text": text, "result": result, "session_name": name}
         )
@@ -363,12 +365,13 @@ async def send_message(request: Request, payload: Dict[str, Any]):
     )
     from .workspace_code import expand_commit_refs
 
-    agent_text = await asyncio.to_thread(expand_commit_refs, session, text)
+    agent_text = await run_sync_responsive(expand_commit_refs, session, text)
     return await launch_turn(request.app, session, agent_text, attachments=attachments)
 
 
 async def launch_turn(
     app, session, text: str, *, attachments: Optional[list] = None, interim_ids: Optional[list] = None,
+    origin: str = "user",
 ) -> Dict[str, Any]:
     """Run one agent turn for ``session`` in the background.
 
@@ -381,6 +384,7 @@ async def launch_turn(
     name = session.session_manager.current_session_name
     busy = app.state.session_busy_for(name)
     bus = app.state.bus
+    turn_limiter = getattr(app.state, "chat_turn_limiter", None)
     session_type = str(session.variables.get("session_type", "workspace") or "workspace").lower()
     # ``interim_ids``: the turn answers interim messages clients already show.
     await bus.publish(
@@ -394,20 +398,24 @@ async def launch_turn(
         async def _drive_container() -> None:
             artifacts_before = _artifact_snapshot(session)
             try:
-                response = await asyncio.to_thread(
-                    app.state.container_supervisor.send_sync,
-                    name,
-                    text,
-                    provider=session.provider.name,
-                    model=session.provider.model_name,
-                    agent_mode=str(session.variables.get("agent_mode", "default")),
-                    system_instruction=session.system_instruction,
-                    attachment_ids=[
-                        str(item.get("attachment_id") or "")
-                        for item in attachments
-                        if item.get("attachment_id")
-                    ],
-                    timeout=None,
+                response = await run_sync_responsive(
+                    partial(
+                        app.state.container_supervisor.send_sync,
+                        name,
+                        text,
+                        provider=session.provider.name,
+                        model=session.provider.model_name,
+                        agent_mode=str(session.variables.get("agent_mode", "default")),
+                        system_instruction=session.system_instruction,
+                        attachment_ids=[
+                            str(item.get("attachment_id") or "")
+                            for item in attachments
+                            if item.get("attachment_id")
+                        ],
+                        timeout=None,
+                        origin=origin,
+                    ),
+                    limiter=turn_limiter,
                 )
                 result = response.get("result") if isinstance(response, dict) else None
                 # The worker writes through the mounted session directory.
@@ -511,11 +519,11 @@ async def launch_turn(
     lock = app.state.session_lock_for(name)
 
     def _run():
-        return _run_send(session, text, lock=lock, busy=busy, session_name=name)
+        return _run_send(session, text, lock=lock, busy=busy, session_name=name, origin=origin)
 
     async def _drive():
         try:
-            result = await asyncio.to_thread(_run)
+            result = await run_sync_responsive(_run, limiter=turn_limiter)
             # Round-31 F35: publish the post-turn revision (save_history
             # inside the turn already bumped it) so clients capture a
             # fresh If-Match token without an extra state poll.
@@ -555,7 +563,7 @@ async def _queue_interim(request: Request, session, name: str, text: str, attach
             status_code=409,
             detail="Attachments can't join a running turn. Send them when the turn ends.",
         )
-    agent_text = await asyncio.to_thread(expand_commit_refs, session, text)
+    agent_text = await run_sync_responsive(expand_commit_refs, session, text)
     try:
         item = inbox_for(session).queue(agent_text)
     except ValueError as exc:
@@ -563,23 +571,37 @@ async def _queue_interim(request: Request, session, name: str, text: str, attach
     # Clients show what the user typed; the agent gets the expanded text.
     shown = {**item, "text": text}
     await request.app.state.bus.publish({"kind": "interim_queued", "item": shown, "session_name": name})
+    if str(session.variables.get("session_type", "") or "").lower() == "container":
+        # Container turns run in the worker: hand the guidance over so it joins at the
+        # turn's next step. The host keeps its copy until the worker reports delivery.
+        try:
+            await run_sync_responsive(request.app.state.container_supervisor.send_interim, name, [item])
+        except Exception:  # noqa: BLE001 - undelivered guidance runs as the continuation turn
+            logger.debug("interim forward to worker failed", exc_info=True)
     return {"accepted": True, "queued": True, "interim": shown, "session_name": name}
 
 
 async def _follow_up_interim(app, session) -> None:
-    """Messages still waiting when a turn ends start the next turn.
+    """Messages still waiting when a turn ends start a continuation turn.
 
     Container turns run in the worker, which never sees the host inbox, and a
     message can arrive after the loop's last delivery point; neither is lost.
+    The turn runs as ``origin="interim"``: the guidance steers the previous
+    task instead of replacing it (mu.session.interim).
     """
-    from mu.session.interim import inbox_for
+    from mu.session.interim import drop_delivered, inbox_for
 
+    if str(session.variables.get("session_type", "") or "").lower() == "container":
+        drop_delivered(session)  # the worker delivered these; the reloaded history has them
     items = inbox_for(session).drain()
     if not items:
         return
     name = session.session_manager.current_session_name
     await app.state.bus.publish({"kind": "interim_delivered", "items": items, "session_name": name})
-    await launch_turn(app, session, "\n\n".join(i["text"] for i in items), interim_ids=[i["id"] for i in items])
+    await launch_turn(
+        app, session, "\n\n".join(i["text"] for i in items),
+        interim_ids=[i["id"] for i in items], origin="interim",
+    )
 
 
 @router.get("/interim")
@@ -617,7 +639,7 @@ async def interrupt(request: Request, payload: Optional[Dict[str, Any]] = None):
     session_type = str(session.variables.get("session_type", "workspace") or "workspace").lower()
     if session_type == "container":
         try:
-            result = await asyncio.to_thread(
+            result = await run_sync_responsive(
                 request.app.state.container_supervisor.interrupt, name
             )
             return result

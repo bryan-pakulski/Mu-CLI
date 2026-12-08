@@ -108,6 +108,9 @@ def main():
     from ..models import DEFAULT_JOB_MAX_ITERATIONS
     from .egress import start_container_proxy
     start_container_proxy()
+    # The job container is the boundary; stage shells must not nest bwrap inside it.
+    from mu.sandbox.workspace import declare_outer_boundary
+    declare_outer_boundary()
     request = json.loads(Path("/artifacts/request.json").read_text())
     if request.get("model_request_timeout_s"):
         os.environ["MUCLI_MODEL_REQUEST_TIMEOUT"] = str(int(request["model_request_timeout_s"]))

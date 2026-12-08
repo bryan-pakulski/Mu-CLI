@@ -824,16 +824,12 @@ def _maybe_nudge_context_pressure(
 
 
 def _latest_goal_index(history) -> int | None:
-    """Index of the latest real user request (text, not a tool result, not a
-    synthetic nudge) — the message a full compaction keeps verbatim."""
+    """Index of the latest real user request (not a tool result, synthetic nudge
+    or interim guidance) — the message a full compaction keeps verbatim."""
+    from mu.session.interim import is_request_message
+
     for index in range(len(history) - 1, -1, -1):
-        message = history[index]
-        if message.get("role") != "user" or message.get("synthetic"):
-            continue
-        parts = message.get("parts") or []
-        if any(p.get("type") == "tool_result" for p in parts):
-            continue
-        if any(p.get("type") == "text" and str(p.get("text") or "").strip() for p in parts):
+        if is_request_message(history[index]):
             return index
     return None
 

@@ -101,6 +101,29 @@ it('takes the server\'s version when a cached session changed meanwhile', async 
   hook.unmount();
 });
 
+it('opens the latest page of a long exchange without waiting for older checkpoints', async () => {
+  api.getHistory.mockImplementation((_name: string, options: { beforeIndex?: number }) => {
+    if (options.beforeIndex !== undefined) return new Promise(() => {});
+    return Promise.resolve({
+      name: 'alpha',
+      start_index: 3424,
+      has_more: true,
+      turns: [
+        ...Array.from({ length: 79 }, (_, index) => toolTurn(3424 + index)),
+        text(3503, 'assistant', 'latest reply'),
+      ],
+    });
+  });
+
+  const hook = renderHook(() => useChatSession('alpha'));
+  await waitFor(() => expect(hook.result.current.historyLoading).toBe(false));
+
+  expect(texts(hook.result.current.messages)).toContain('latest reply');
+  expect(hook.result.current.hasMore).toBe(true);
+  expect(api.getHistory).toHaveBeenCalledTimes(1);
+  hook.unmount();
+});
+
 it('forgets a deleted session\'s transcript', async () => {
   const hook = await open();
   hook.rerender({ name: 'beta' });

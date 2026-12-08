@@ -158,9 +158,16 @@ exact-substring lexical with no vector DB or embeddings.
 You can send a message while a turn is running. It does not interrupt the turn.
 
 1. The message waits in the session's inbox (`mu/session/interim.py`).
-2. At the next step (after the current tool results, before the next model call), the agent loop adds it to the conversation as a normal user message.
-3. If the model was about to finish, the turn keeps going so it can answer.
-4. Anything still waiting when the turn ends starts the next turn. Container sessions always work this way, because their turns run in the worker.
+2. At the next step (after the current tool results, before the next model call), the agent loop adds it to the conversation.
+3. The model sees it as guidance on the running task: the request frames it with the task it steers (the pinned goal, else the latest request) and asks the model to keep going unless the user explicitly changes the task. History keeps exactly what you typed.
+4. If the model was about to finish, the turn keeps going so it can answer.
+5. Anything still waiting when the turn ends starts a continuation turn (`origin="interim"`). It keeps the previous task as its goal instead of pinning the guidance.
+
+Container sessions work the same way. The host forwards guidance to the worker, which delivers it at the turn's next step and reports back so the host drops its copy. Guidance the worker never reached runs as the continuation turn.
+
+While a turn runs, the web and Android composers show two controls: Send (labelled "Add guidance") queues guidance, and Stop ■ interrupts the turn. In the terminal, Enter adds guidance and Ctrl-C stops.
+
+Guidance never counts as the start of a request: compaction and turn collapse keep the original request, not the guidance.
 
 On each surface:
 

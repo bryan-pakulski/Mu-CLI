@@ -240,14 +240,12 @@ export function historyToMessages(turns: SessionHistoryTurn[]): ChatMessage[] {
 async function historyToMessagesCooperatively(
   turns: SessionHistoryTurn[],
   signal?: AbortSignal,
-  onProgress?: (done: number) => void,
 ): Promise<ChatMessage[]> {
   const messages: ChatMessage[] = [];
   const batchSize = 8;
   for (let start = 0; start < turns.length; start += batchSize) {
     if (signal?.aborted) return [];
     messages.push(...historyToMessages(turns.slice(start, start + batchSize)));
-    onProgress?.(Math.min(1, (start + batchSize) / turns.length));
     if (start + batchSize < turns.length) {
       // Let gestures, navigation, and incoming SSE deltas run between
       // conversion batches. A large history response must not monopolize
@@ -995,18 +993,16 @@ export function useChatSession(activeSessionName: string | null) {
     historyAbortRef.current = controller;
     const request = (async () => {
       try {
-        const response = await fetchCheckpointHistory(activeSessionName, {
+        // Show the latest page first, even when a long exchange fills it.
+        // Older checkpoints can be loaded from the rail or by scrolling up.
+        const response = await sessionsApi.getHistory(activeSessionName, {
           signal: controller.signal,
           timeoutMs: 15_000,
+          limitTurns: MOBILE_HISTORY_TURN_LIMIT,
+          checkpointCount: MOBILE_HISTORY_CHECKPOINT_BATCH,
         });
         if (controller.signal.aborted || lastSessionRef.current !== activeSessionName) return;
-        if (initialLoad) setHistoryProgress(0.4);
-        const historyMessages = await historyToMessagesCooperatively(
-          response.turns || [],
-          controller.signal,
-          initialLoad ? done => setHistoryProgress(0.4 + 0.5 * done) : undefined,
-        );
-        if (controller.signal.aborted || lastSessionRef.current !== activeSessionName) return;
+        const historyMessages = historyToMessages(response.turns || []);
         // Track the oldest loaded turn index for backward pagination.
         const oldestIdx = response.start_index ?? null;
         oldestLoadedIndexRef.current = oldestIdx;
@@ -1046,7 +1042,7 @@ export function useChatSession(activeSessionName: string | null) {
         });
         historyHydratedRef.current = activeSessionName;
         historyLoadedRef.current = { sessionName: activeSessionName, at: Date.now() };
-        if (initialLoad) setHistoryProgress(0.9);
+        if (initialLoad) setHistoryProgress(1);
         setError(null);
       } catch (historyError) {
         if (controller.signal.aborted) return;
@@ -1054,9 +1050,9 @@ export function useChatSession(activeSessionName: string | null) {
           setError(`Could not load conversation: ${String(historyError)}`);
         }
       } finally {
-        if (historyAbortRef.current === controller) historyAbortRef.current = null;
-        if (initialLoad && lastSessionRef.current === activeSessionName) {
-          setHistoryLoading(false);
+        if (historyAbortRef.current === controller) {
+          historyAbortRef.current = null;
+          if (initialLoad) setHistoryLoading(false);
         }
       }
     })();

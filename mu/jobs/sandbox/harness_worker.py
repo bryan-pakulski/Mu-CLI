@@ -426,6 +426,9 @@ class Run:
 def main():
     from .egress import start_container_proxy
     start_container_proxy()
+    # The job container is the boundary; stage shells must not nest bwrap inside it.
+    from mu.sandbox.workspace import declare_outer_boundary
+    declare_outer_boundary()
     request = json.loads(Path("/artifacts/request.json").read_text())
     harness = dict(request.get("harness") or {})
     agent = str(harness.get("agent") or "")

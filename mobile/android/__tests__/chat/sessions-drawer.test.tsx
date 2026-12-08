@@ -240,3 +240,15 @@ it('puts a family in the loaded group when only a thread is loaded', () => {
   expect(groupFamilies([]).length).toBe(0);
 });
 
+
+it('shows how long ago each session and thread was active', async () => {
+  const now = Date.now() / 1000;
+  sessions.list.mockResolvedValue({ current: 'main', active: true, loaded: ['main'], busy: [], sessions: [
+    { name: 'main', is_current: true, is_loaded: true, is_busy: false, modified_at: '', modified_unix: now - 3 * 86400 },
+    { name: 'stale', is_current: false, is_loaded: false, is_busy: false, modified_at: '', modified_unix: now - 15 * 86400 },
+  ] });
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByText('3d ago')).toBeTruthy());
+  expect(ui.getByText('2w ago')).toBeTruthy();
+  ui.unmount();
+});

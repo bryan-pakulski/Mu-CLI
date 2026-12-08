@@ -117,8 +117,8 @@ export function Composer({
   valueRef.current = value;
   const mic = useMic(transcribe, text => onChangeText(valueRef.current.trim() ? `${valueRef.current.trimEnd()} ${text}` : text));
   const hasContent = value.trim().length > 0 || attachments.length > 0;
-  // While busy: Stop with an empty box; with text, Send queues it as an interim message.
-  const showStop = !!busy && !hasContent;
+  // While busy both show: Stop interrupts the turn; Send adds guidance that joins it at its next step.
+  const showStop = !!busy;
   const canSend = hasContent && !disabled;
   const planOn = !!foot?.plan?.on;
   const modeName = foot?.mode?.name || 'default';
@@ -215,12 +215,11 @@ export function Composer({
               style={[styles.round, { backgroundColor: colors.surface, borderColor: colors.hairlineStrong, borderWidth: 1 }]}>
               <View style={[styles.stopGlyph, { backgroundColor: colors.danger.ink }]} />
             </Pressable>
-          ) : (
-            <Pressable onPress={onSend} disabled={!canSend} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !canSend }} haptic="light" testID={`${testID}-send`}
-              style={[styles.round, { backgroundColor: canSend ? colors.ink : colors.sunken }]}>
-              <Icon name="arrow-up" color={canSend ? colors.onInk : colors.ink3} />
-            </Pressable>
-          )}
+          ) : null}
+          <Pressable onPress={onSend} disabled={!canSend} accessibilityRole="button" accessibilityLabel={busy ? 'Add guidance' : 'Send'} accessibilityState={{ disabled: !canSend }} haptic="light" testID={`${testID}-send`}
+            style={[styles.round, { backgroundColor: canSend ? colors.ink : colors.sunken }]}>
+            <Icon name="arrow-up" color={canSend ? colors.onInk : colors.ink3} />
+          </Pressable>
         </View>
       </View>
       {mic.error ? <Text variant="caption" style={{ color: colors.danger.ink }} testID={`${testID}-mic-error`}>{mic.error}</Text> : null}

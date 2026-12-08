@@ -67,6 +67,12 @@
 @keyframes w-avatar-breathe { 50% { transform: scale(0.92); } }
 .w-session__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-session__status { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.w-session__when {
+    color: var(--wash-ink-3);
+    font-size: var(--wash-type-caption-size);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
 .w-session__unread {
     min-width: 18px;
     height: 18px;

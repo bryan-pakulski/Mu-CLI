@@ -251,6 +251,13 @@ def _load_builtin_tools() -> None:
             "mu.tools: failed to load task tool package: %s", exc
         )
     try:
+        from . import sandbox as _sandbox_tools  # noqa: F401 — registers request_access
+    except Exception as exc:  # pragma: no cover — defensive
+        import logging
+        logging.getLogger("mucli").warning(
+            "mu.tools: failed to load sandbox tool package: %s", exc
+        )
+    try:
         from . import thread as _thread_tools  # noqa: F401
     except Exception as exc:  # pragma: no cover — defensive
         import logging

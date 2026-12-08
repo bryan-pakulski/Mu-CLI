@@ -247,6 +247,22 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
     def _get_session_dir(self, name):
         return os.path.join(_history_dir(), "sessions", self._validate_session_name(name))
 
+    def scratch_dir(self):
+        """A chat session's scratch folder (created on first use), else ``None``."""
+        from mu.tools.capabilities import normalize_session_type
+
+        if normalize_session_type(self.variables.get("session_type")) != "chat":
+            return None
+        if not self.current_session_name:
+            return None
+        return os.path.join(self._get_session_dir(self.current_session_name), "scratch")
+
+    def sandbox_home_dir(self):
+        """Private $HOME for this session's sandboxed shells (removed with the session)."""
+        if not self.current_session_name:
+            return None
+        return os.path.join(self._get_session_dir(self.current_session_name), "sandbox-home")
+
     @staticmethod
     def _validate_session_name(name) -> str:
         """Canonical session-name validation (codex round-7 F1).
@@ -1810,7 +1826,7 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
         last_user_idx = -1
         for i in range(len(self.history) - 1, -1, -1):
             msg = self.history[i]
-            if msg.get("role") == "user" and not msg.get("synthetic"):
+            if msg.get("role") == "user" and not msg.get("synthetic") and not msg.get("interim"):
                 last_user_idx = i
                 break
 

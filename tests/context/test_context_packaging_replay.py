@@ -21,7 +21,7 @@ from typing import List
 import pytest
 
 from mu.agent.hooks import HookContext
-from providers.base import LLMProvider, MessagePart, ProviderResponse
+from providers.base import LLMProvider, MessagePart, ProviderResponse, StreamEvent
 
 WINDOW = 480_000
 DRIFT = 1.67
@@ -48,7 +48,7 @@ class _Summarizer(LLMProvider):
                                 input_tokens=1, output_tokens=1, total_tokens=2)
 
     def stream(self, messages, system_prompt=None, thinking=False, tools=None):
-        yield {"type": "text", "text": "ok"}
+        yield StreamEvent(kind="text_delta", text="ok")
 
     def upload_file(self, file_path, mime_type):
         return None
@@ -84,6 +84,46 @@ def _real_fill(session) -> float:
 
     fixed = _estimate_request_tokens(FIXED_PROMPT, [], None)["total"]
     return effective_fill(session, fixed + projected_tokens(session))["fill_pct"]
+
+
+def test_first_prompt_uses_projected_history_to_decide_if_compaction_is_needed(session):
+    from mu.session.budgets import drift_corrected_context_limit, resolve_response_reserve
+    from mu.session.context_maintenance import projected_tokens
+
+    sm = session.session_manager
+    session.variables.update({
+        "auto_compaction_enabled": True,
+        "compactor_keep_recent": 4,
+        "context_token_limit": 32_000,
+        "durable_memory_enabled": False,
+        "turn_roll_enabled": False,
+    })
+    saved_args = {"filename": "report.txt", "content": "old report content\n" * 8_000}
+    sm.history = [
+        {"role": "user", "parts": [{"type": "text", "text": "Prepare a report"}]},
+        {"role": "assistant", "parts": [{
+            "type": "tool_call", "tool_name": "write_file", "tool_args": saved_args,
+            "tool_call_id": "old-write",
+        }]},
+        {"role": "tool", "parts": [{
+            "type": "tool_result", "tool_name": "write_file", "tool_result": "OK",
+            "tool_call_id": "old-write",
+        }]},
+        {"role": "assistant", "parts": [{"type": "text", "text": "Report prepared"}]},
+        {"role": "user", "parts": [{"type": "text", "text": "Which report?"}]},
+        {"role": "assistant", "parts": [{"type": "text", "text": "The weekly report"}]},
+        {"role": "user", "parts": [{"type": "text", "text": "Where is it?"}]},
+        {"role": "assistant", "parts": [{"type": "text", "text": "In the workspace"}]},
+    ]
+    budget = drift_corrected_context_limit(session) - resolve_response_reserve(session)
+    assert projected_tokens(session) < budget < sm.estimate_runtime_history_tokens()
+
+    response = session.send_message("What did we finish?")
+
+    assert response["status"] == "completed"
+    assert session.provider.summaries == 0
+    assert sm.summary_anchor == 0
+    assert sm.history[1]["parts"][0]["tool_args"] == saved_args
 
 
 def _replay(session, *, turns=TURNS, iters=ITERS_PER_TURN):

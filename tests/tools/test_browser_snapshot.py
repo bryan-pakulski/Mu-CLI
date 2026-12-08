@@ -124,3 +124,28 @@ def test_job_stages_keep_the_screenshot_as_evidence(site, monkeypatch, tmp_path)
     index = json.loads((output / "evidence" / "index.json").read_text())
     assert [e["file"] for e in index] == ["home.png", "home-2.png"]
     assert "Counter" in index[1]["caption"] and "tablet" in index[1]["caption"]
+
+
+class _Workspace:
+    def __init__(self, root):
+        self.folders = [str(root)]
+
+    def is_ignored(self, _path):
+        return False
+
+
+def test_local_pages_read_only_inside_the_session_roots(tmp_path):
+    from types import SimpleNamespace
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (tmp_path / "outside.css").write_text("body{background:red}")
+    (ws / "style.css").write_text("h1{color:blue}")
+    (ws / "ok.html").write_text('<link rel="stylesheet" href="style.css"><h1>inside</h1>')
+    (ws / "leak.html").write_text('<link rel="stylesheet" href="../outside.css"><h1>leak</h1>')
+    context = SimpleNamespace(folder_context=_Workspace(ws), session=None)
+
+    ok = browser_snapshot({"url": str(ws / "ok.html")}, context)
+    assert ok["ok"], ok
+    leak = browser_snapshot({"url": str(ws / "leak.html")}, context)
+    assert not leak["ok"] and "outside the session roots" in leak["message"]

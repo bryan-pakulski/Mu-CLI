@@ -22,11 +22,13 @@ from mu.tools._bounds import (
     check_bounds as _check_bounds,
     resolve_tool_path as _resolve_path,
     default_working_directory as _default_working_directory,
+    session_roots,
 )
 from mu.tools.capabilities import (
     normalize_session_type,
     session_type_from_context,
 )
+from mu.tools import _confined_io
 from mu.tools._scrub import scrub_and_annotate as _scrub_and_annotate
 from mu.security.secret_paths import is_denied_path, redact_secrets
 from utils.logger import logger
@@ -80,6 +82,16 @@ def _iter_runtime_files(root: str, folder_context, session_type: str):
             except OSError:
                 continue
             yield candidate
+
+
+def _scratch_files(folder_context, session_type: str) -> list:
+    """Files in a chat session's scratch folder (not tracked by FolderContext)."""
+    from mu.sandbox.scratch import scratch_root
+
+    root = scratch_root(folder_context)
+    if not root or root not in session_roots(folder_context, session_type) or not os.path.isdir(root):
+        return []
+    return list(_iter_runtime_files(root, folder_context, session_type))
 
 
 class _RuntimeIndexContext:
@@ -167,8 +179,9 @@ def read_file(filename: str, folder_context, *, session_type: str = "workspace")
             "boundaries or in ignore list."
         )
     try:
-        with open(filename, "r", encoding="utf-8") as f:
-            content = f.read()
+        content = _confined_io.read_text(filename, folder_context, session_type)
+    except PermissionError:
+        return f"Error: Access denied. '{filename}' resolves outside the session roots."
     except FileNotFoundError:
         return (
             f"Error: File '{filename}' not found. Try using search_for_string "
@@ -232,8 +245,11 @@ def get_chunk(
             "boundaries or in ignore list."
         )
     try:
-        with open(filename, "r", encoding="utf-8") as f:
-            lines = f.readlines()
+        try:
+            text = _confined_io.read_text(filename, folder_context, session_type)
+        except PermissionError:
+            return f"Error: Access denied. '{filename}' resolves outside the session roots."
+        lines = text.splitlines(keepends=True)
 
         start_idx = max(0, start_line - 1)
         end_idx = min(len(lines), end_line)
@@ -308,7 +324,7 @@ def search_for_string(
     """Return files and line numbers containing an exact string."""
     search_string = html.unescape(search_string)
     unrestricted = normalize_session_type(session_type) == "container"
-    if not unrestricted and (not folder_context or not folder_context.folders):
+    if not unrestricted and not session_roots(folder_context, session_type):
         return "No workspace attached to search."
 
     if unrestricted:
@@ -318,17 +334,19 @@ def search_for_string(
         candidates = _iter_runtime_files(root, folder_context, session_type)
     else:
         folder_context.sync_with_filesystem()
-        candidates = folder_context.get_file_list()
+        candidates = list(folder_context.get_file_list()) + _scratch_files(folder_context, session_type)
 
     results = []
     for filepath in candidates:
         try:
-            with open(filepath, "r", encoding="utf-8", errors="ignore") as handle:
-                for line_num, line in enumerate(handle, 1):
-                    if search_string in line:
-                        results.append(f"{filepath}:{line_num} -> {line.strip()}")
+            text = _confined_io.read_bytes(filepath, folder_context, session_type).decode(
+                "utf-8", errors="ignore"
+            )
         except Exception:
             continue
+        for line_num, line in enumerate(text.splitlines(), 1):
+            if search_string in line:
+                results.append(f"{filepath}:{line_num} -> {line.strip()}")
 
     if not results:
         return f"No matches found for '{search_string}'"
@@ -384,7 +402,7 @@ def search_references(
 ) -> str:
     """Search runtime files for a string and return surrounding context."""
     unrestricted = normalize_session_type(session_type) == "container"
-    if not unrestricted and (not folder_context or not folder_context.folders):
+    if not unrestricted and not session_roots(folder_context, session_type):
         return json.dumps({"error": "No workspace attached to search."})
     if not str(query or "").strip():
         return json.dumps({"error": "query is required"})
@@ -397,8 +415,8 @@ def search_references(
         candidate_files = _iter_runtime_files(root, folder_context, session_type)
     else:
         files = set(folder_context.get_file_list() or [])
-        for root in getattr(folder_context, "folders", []) or []:
-            if not root or not os.path.isdir(root):
+        for root in session_roots(folder_context, session_type):
+            if not os.path.isdir(root):
                 continue
             files.update(_iter_runtime_files(root, folder_context, session_type))
         candidate_files = sorted(files)
@@ -406,8 +424,11 @@ def search_references(
     results = []
     for filepath in candidate_files:
         try:
-            with open(filepath, "r", encoding="utf-8", errors="ignore") as handle:
-                lines = handle.readlines()
+            lines = (
+                _confined_io.read_bytes(filepath, folder_context, session_type)
+                .decode("utf-8", errors="ignore")
+                .splitlines(keepends=True)
+            )
         except Exception:
             continue
         for index, line in enumerate(lines):
@@ -566,13 +587,13 @@ def _retrieve_relevant_context_tool(args: Dict[str, Any], context) -> str:
 
 def list_dir(path: str, folder_context, *, session_type: str = "workspace") -> str:
     """Returns a list of files and directories in the specified path."""
-    target_path = path or "."
+    target_path = _resolve_path(path or ".", folder_context, session_type)
     if not _check_bounds(target_path, folder_context, session_type=session_type):
         logger.warning(f"list_dir: Access denied or path ignored: {target_path}")
         return f"Error: Access denied or path ignored. '{target_path}'"
 
     try:
-        items = os.listdir(target_path)
+        items = _confined_io.listdir(target_path, folder_context, session_type)
         filtered_items = []
         for item in items:
             item_path = os.path.join(target_path, item)

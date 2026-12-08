@@ -31,6 +31,7 @@ from urllib.parse import quote
 
 from mu.research import ResearchError, ResearchState, SourceType, get_citation_manager, use_research_state
 from mu.tools import tool
+from mu.tools import _confined_io
 from mu.tools._bounds import check_bounds as _check_bounds
 from mu.tools.capabilities import session_type_from_context
 from utils.logger import logger
@@ -1873,8 +1874,9 @@ def read_document(filename: str, folder_context, *, session_type: str = "workspa
         state = _engine(context)
         path = os.path.realpath(os.path.expanduser(filename))
         try:
-            with open(path, "rb") as fh:
-                body = fh.read(FETCH_MAX_BYTES * 4)
+            if _confined_io.stat(path, folder_context, session_type).st_size > FETCH_MAX_BYTES * 4:
+                return f"Error reading PDF: file exceeds {FETCH_MAX_BYTES * 4} bytes"
+            body = _confined_io.read_bytes(path, folder_context, session_type)
             query = (query or "").strip() or _default_query(state)
             return _read_pdf_bytes(body, "file://" + path, query=query,
                                    max_chars=_clamp_chars(max_chars), state=state, context=context)

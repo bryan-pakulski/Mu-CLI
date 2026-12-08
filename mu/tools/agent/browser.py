@@ -195,6 +195,41 @@ def _resolve_target(target: str, context=None) -> tuple[str | None, str | None]:
     return "file://" + path, None
 
 
+def _session_scope(context) -> tuple[Any, str]:
+    session = getattr(context, "session", None)
+    folder_context = getattr(context, "folder_context", None) or getattr(
+        session, "folder_context", None
+    ) or getattr(getattr(session, "session_manager", None), "folder_context", None)
+    session_type = str(
+        (getattr(session, "variables", None) or {}).get("session_type", "workspace") or "workspace"
+    )
+    return folder_context, session_type
+
+
+def _read_local(url: str, context) -> tuple[bytes | None, str | None]:
+    """Bytes of a file:// URL read beneath the session roots, or a refusal."""
+    from urllib.parse import unquote, urlsplit
+
+    from mu.tools import _confined_io
+    from mu.tools._bounds import check_bounds
+
+    path = unquote(urlsplit(url).path)
+    folder_context, session_type = _session_scope(context)
+    if not check_bounds(path, folder_context, session_type=session_type):
+        return None, f"blocked local file outside the session roots: {path}"
+    try:
+        return _confined_io.read_bytes(path, folder_context, session_type), None
+    except (OSError, ValueError) as exc:
+        return None, f"blocked local file {path}: {exc}"
+
+
+def _content_type(url: str) -> str:
+    import mimetypes
+    from urllib.parse import urlsplit
+
+    return mimetypes.guess_type(urlsplit(url).path)[0] or "application/octet-stream"
+
+
 def _registry(context) -> Any | None:
     session = getattr(context, "session", None)
     registry = getattr(session, "artifact_registry", None)
@@ -418,6 +453,21 @@ def browser_snapshot(args: Dict[str, Any], context) -> Dict[str, Any]:
                 ssrf_error: list = []
 
                 def _route_handler(route, request):
+                    if request.url.startswith("file://"):
+                        # Chromium never opens local files itself: every file:// request
+                        # is served through the session's confined reader, so links and
+                        # relative assets cannot reach past the session roots.
+                        body, err = _read_local(request.url, context)
+                        if err:
+                            if not ssrf_error:
+                                ssrf_error.append(err)
+                            try:
+                                route.abort()
+                            except Exception:
+                                pass
+                            return
+                        route.fulfill(body=body, content_type=_content_type(request.url))
+                        return
                     err = _deny_internal(request.url)
                     if err:
                         if not ssrf_error:

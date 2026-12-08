@@ -15,15 +15,9 @@ export const plural = (n: number, word: string, many?: string) => `${n} ${n === 
 export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 export const byAI = (who: string | null | undefined) => /^ai:/.test(String(who || ''));
 
-/** "5m ago" from epoch seconds (web ui.ago). */
-export function ago(ts: number | null | undefined, now = Date.now() / 1000): string {
-  if (!ts) return '';
-  const s = Math.max(0, Math.round(now - Number(ts)));
-  if (s < 45) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  return `${Math.round(s / 86400)}d ago`;
-}
+import { relativeTime as ago } from '../../ui/relativeTime';
+
+export { ago };
 
 /** A node's presence (vm.node_presence); older payloads fall back to online/offline. */
 export const presence = (n: Pick<OrchNode, 'presence' | 'online'>) => n.presence || (n.online ? 'online' : 'offline');

@@ -29,8 +29,8 @@ def _client(monkeypatch):
     )
     turns = []
 
-    async def _launch(app, s, text, attachments=None, interim_ids=None):
-        turns.append((text, interim_ids))
+    async def _launch(app, s, text, attachments=None, interim_ids=None, origin="user"):
+        turns.append((text, interim_ids, origin))
         return {"accepted": True, "kind": "chat"}
 
     monkeypatch.setattr(chat_router, "launch_turn", _launch)
@@ -79,12 +79,12 @@ def test_a_queued_message_can_be_cancelled_until_it_is_delivered(monkeypatch):
     assert client.delete(f"/api/chat/interim/{item['id']}", params={"session_name": "alpha"}).status_code == 404
 
 
-def test_messages_still_waiting_when_the_turn_ends_start_the_next_turn(monkeypatch):
+def test_messages_still_waiting_when_the_turn_ends_continue_the_task(monkeypatch):
     client, app, session, turns, busy = _client(monkeypatch)
     first = inbox_for(session).queue("one")
     second = inbox_for(session).queue("two")
     asyncio.run(chat_router._follow_up_interim(app, session))
-    assert turns == [("one\n\ntwo", [first["id"], second["id"]])]
+    assert turns == [("one\n\ntwo", [first["id"], second["id"]], "interim")]
     assert app.state.bus.events[-1]["kind"] == "interim_delivered"
     assert inbox_for(session).pending() == []
     asyncio.run(chat_router._follow_up_interim(app, session))  # nothing waiting: no turn

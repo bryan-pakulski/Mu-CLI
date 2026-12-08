@@ -93,6 +93,8 @@ describe('tool cards', () => {
     expect(toolKind('mystery')).toBe('other');
     expect(primaryArg({ path: 'src/a.py', limit: 3 })).toBe('src/a.py');
     expect(primaryArg('{"command":"pytest -q"}')).toBe('pytest -q');
+    // An access request's approval card names the folder or port asked for.
+    expect(primaryArg({ kind: 'path', target: '~/Downloads', mode: 'ro' })).toBe('~/Downloads');
   });
 
   it('groups three or more consecutive calls of the same kind', () => {

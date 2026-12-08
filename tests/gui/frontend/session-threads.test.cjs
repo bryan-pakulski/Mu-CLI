@@ -152,3 +152,31 @@ test('session and thread rows say how long ago they were last active', async t =
     const at = n => sessions.relativeTime(now - n, now);
     assert.deepEqual([at(300), at(3 * 3600), at(90 * 86400), at(400 * 86400)], ['5m ago', '3h ago', '3mo ago', '1y ago']);
 });
+
+test('archived sessions move to an Archive group with their threads', async t => {
+    const { sessions } = await sessionsStore(t, [
+        { name: 'live', thread_parent: '' },
+        { name: 'live-old-thread', thread_parent: 'live', thread_title: 'Old idea', thread_created_at: 5, archived_at: 100 },
+        { name: 'live-thread', thread_parent: 'live', thread_title: 'Current', thread_created_at: 6 },
+        { name: 'done', thread_parent: '', archived_at: 200 },
+        { name: 'done-thread', thread_parent: 'done', thread_title: 'Monitor', thread_created_at: 7, archived_at: 200 },
+    ]);
+    const byId = Object.fromEntries(Array.from(sessions.groups(), grp => [grp['key'], grp]));
+    assert.deepEqual(Object.keys(byId), ['unloaded', 'archived']);
+    assert.equal(byId.archived.label, 'Archive');
+
+    // The active session keeps only its active thread.
+    const active = byId.unloaded.families;
+    assert.deepEqual(Array.from(active, f => f.name), ['live']);
+    assert.deepEqual(Array.from(active[0].threads, x => x.name), ['live-thread']);
+
+    // Archive keeps the hierarchy: the archived session with its thread, and the thread
+    // archived on its own under its (still active) session's name.
+    const archived = byId.archived.families;
+    assert.deepEqual(Array.from(archived, f => f.name).sort(), ['done', 'live']);
+    const done = archived.find(f => f.name === 'done');
+    assert.deepEqual(Array.from(done.threads, x => x.name), ['done-thread']);
+    const holder = archived.find(f => f.name === 'live');
+    assert.equal(holder.archive_holder, true);
+    assert.deepEqual(Array.from(holder.threads, x => x.name), ['live-old-thread']);
+});

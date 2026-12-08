@@ -508,6 +508,9 @@
     .w-chathead__thread::before { content: "· "; }
     .w-chathead__state { color: var(--wash-attention-ink); font-size: var(--wash-type-caption-size); text-decoration: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .w-chathead__state:hover { text-decoration: underline; }
+    button.w-chathead__state { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+    .w-chathead__access { gap: var(--wash-space-1); color: var(--wash-ink-2); font-size: var(--wash-type-caption-size); }
+    .w-chathead__access[data-tone="attention"] { color: var(--wash-attention-ink); }
     .w-chathead__grants { display: flex; flex-wrap: wrap; gap: var(--wash-space-2); list-style: none; margin: 0; padding: 0; min-width: 0; }
     .w-chathead__grant { display: flex; align-items: center; gap: var(--wash-space-1); font-size: var(--wash-type-caption-size); color: var(--wash-ink-2); min-width: 0; }
     .w-chathead__grant[data-status="pending"] { color: var(--wash-attention-ink); }

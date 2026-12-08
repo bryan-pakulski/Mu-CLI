@@ -38,7 +38,11 @@ def test_missing_bwrap_fails_and_turns_off_the_shell(monkeypatch):
     snap = health.refresh()
     checks = _by_id(snap)
     assert checks["bwrap"].status == health.FAIL and "bubblewrap" in checks["bwrap"].fix
-    assert checks["smoke"].status == health.FAIL
+    # Checks that need Bubblewrap wait on it instead of adding their own errors.
+    assert checks["userns"].status == health.BLOCKED and checks["smoke"].status == health.BLOCKED
+    problems = snap.problems()
+    assert [p["check"] for p in problems if "bash" in p["affects"]] == ["bwrap"]
+    assert "egress" not in [p["check"] for p in problems]  # waits on its cause, no extra row
     assert not snap.capabilities["bash"].available
     assert "Bubblewrap" in snap.capabilities["bash"].reason
     assert not snap.capabilities["network"].available
@@ -65,7 +69,7 @@ def test_disabled_user_namespaces_fail_closed(monkeypatch):
     snap = health.refresh()
     checks = _by_id(snap)
     assert checks["userns"].status == health.FAIL and "sysctl" in checks["userns"].fix
-    assert checks["smoke"].status == health.FAIL
+    assert checks["smoke"].status == health.BLOCKED
     assert not snap.capabilities["bash"].available
     assert "bash" not in allowed_tools("chat")
 

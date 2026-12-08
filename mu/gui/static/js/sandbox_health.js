@@ -11,7 +11,7 @@
     const state = box.querySelector('[data-sandbox-state]');
     const run = box.querySelector('[data-sandbox-run]');
     // Health status → the shared status vocabulary (vocabulary.json `status`).
-    const STATUS = { ok: 'done', warn: 'waiting', fail: 'failed' };
+    const STATUS = { ok: 'done', warn: 'waiting', fail: 'failed', blocked: 'pending' };
     const CAP_TITLES = { file_tools: 'File tools', bash: 'Shell', network: 'Network', ssh: 'SSH' };
 
     function sign(status) {
@@ -20,22 +20,33 @@
         return `<span class="w-sign" data-status="${esc(status)}" aria-hidden="true">${esc(spec.glyph)}</span>`;
     }
 
-    function sentence(snap) {
-        const off = Object.entries(snap.capabilities || {}).filter(([, c]) => !c.available);
-        if (!off.length) return 'Sandboxed. Every capability is available.';
-        return `Sandboxed · ${off.map(([k]) => (CAP_TITLES[k] || k).toLowerCase()).join(', ')} off. Fix the failing checks below.`;
-    }
+    const problems = box.querySelector('[data-sandbox-problems]');
+    const details = box.querySelector('[data-sandbox-details]');
 
     function render(snap) {
-        state.textContent = sentence(snap);
+        // One sentence from the server (health.Snapshot.headline), then what works in plain words.
+        state.textContent = snap.headline || '';
         caps.innerHTML = Object.entries(snap.capabilities || {}).map(([key, c]) => `<li class="w-row">
                 ${sign(c.available ? 'done' : 'failed')}
-                <span class="w-row__main"><span class="w-row__title">${esc(CAP_TITLES[key] || key)}</span>
-                <span class="w-row__sub">${c.available ? 'Available' : esc(c.reason)}</span></span></li>`).join('');
+                <span class="w-row__main"><span class="w-row__title">${esc(c.label || `${CAP_TITLES[key] || key} ${c.available ? 'works' : 'off'}`)}</span>
+                ${c.available ? '' : `<span class="w-row__sub">Because: ${esc(c.reason)}</span>`}</span></li>`).join('');
+        // Each root cause once, with what it turns off, the fix and a copyable command.
+        const list = snap.problems || [];
+        problems.hidden = !list.length;
+        problems.innerHTML = list.map(p => `<li class="w-row" data-problem="${esc(p.check)}">
+                ${sign(p.severity === 'fail' ? 'failed' : 'waiting')}
+                <span class="w-row__main"><span class="w-row__title">${esc(p.title)}${p.affects && p.affects.length ? ` · turns off ${esc(p.affects.join(', '))}` : ''}</span>
+                <span class="w-row__sub">${esc(p.detail)}</span>
+                ${p.fix ? `<span class="w-row__sub">Fix: ${esc(p.fix)}</span>` : ''}
+                ${p.command ? `<code class="w-code" data-copy="${esc(p.command)}" title="Click to copy">${esc(p.command)}</code>` : ''}</span></li>`).join('');
+        problems.querySelectorAll('[data-copy]').forEach(el => {
+            el.onclick = () => navigator.clipboard?.writeText(el.dataset.copy).then(() => window.WashToast?.show('Copied', 'ok'));
+        });
         checks.innerHTML = (snap.checks || []).map(c => `<li class="w-row" data-check="${esc(c.id)}">
                 ${sign(STATUS[c.status] || 'pending')}
                 <span class="w-row__main"><span class="w-row__title">${esc(c.title)}</span>
-                <span class="w-row__sub">${esc(c.detail)}${c.fix ? ` · ${esc(c.fix)}` : ''}</span></span></li>`).join('');
+                <span class="w-row__sub">${esc(c.detail)}</span></span></li>`).join('');
+        if (details && list.length === 0) details.open = false;
     }
 
     async function load() {
@@ -56,7 +67,7 @@
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
             render(data);
-            window.WashToast?.show('Sandbox checks re-run', 'ok');
+            window.WashToast?.show(data.headline || 'Checked', 'ok');
         } catch (err) { window.WashToast?.show(err.message, 'danger'); }
         finally { run.disabled = false; }
     }
@@ -76,18 +87,61 @@
         optList.querySelectorAll('[data-optins-edit]').forEach(btn => {
             btn.onclick = () => {
                 const o = workspaces[btn.dataset.optinsEdit];
-                optForm.folder.value = btn.dataset.optinsEdit;
-                optForm.env.value = o.env.join(', ');
-                optForm.ro_paths.value = o.ro_paths.join('\n');
-                optForm.folder.focus();
+                optForm.elements.namedItem('folder').value = btn.dataset.optinsEdit;
+                optForm.elements.namedItem('env').value = o.env.join('\n');
+                optForm.elements.namedItem('ro_paths').value = o.ro_paths.join('\n');
+                optForm.elements.namedItem('folder').focus();
             };
         });
+    }
+
+    // Click-to-pick choices: folders saved sessions use, and this machine's variable names
+    // (never values; provider keys are not offered). Typing still works for anything else.
+    const folderPick = optForm.querySelector('[data-optins-folders]');
+    const envPick = optForm.querySelector('[data-optins-env]');
+    let optinState = {};
+    const envNames = () => optForm.elements.namedItem('env').value.split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+
+    function fillPick(select, placeholder, values) {
+        select.innerHTML = `<option value="">${esc(placeholder)}</option>`
+            + values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+        select.closest('[data-optins-pick]').hidden = !values.length;
+    }
+
+    function useFolder(folder) {
+        optForm.elements.namedItem('folder').value = folder;
+        const o = optinState[folder];
+        optForm.elements.namedItem('env').value = o ? o.env.join('\n') : '';
+        optForm.elements.namedItem('ro_paths').value = o ? o.ro_paths.join('\n') : '';
+    }
+
+    folderPick.onchange = () => {
+        if (folderPick.value) useFolder(folderPick.value);
+        folderPick.value = '';
+    };
+    envPick.onchange = () => {
+        const name = envPick.value;
+        envPick.value = '';
+        if (!name || envNames().includes(name)) return;
+        const current = optForm.elements.namedItem('env').value.replace(/\s+$/, '');
+        optForm.elements.namedItem('env').value = current ? `${current}\n${name}` : name;
+    };
+
+    async function loadChoices() {
+        try {
+            const res = await fetch('/api/sandbox/optins/choices', { credentials: 'same-origin' });
+            if (!res.ok) return;
+            const data = await res.json();
+            fillPick(folderPick, 'Pick a workspace folder…', data.folders || []);
+            fillPick(envPick, 'Add an environment variable…', data.env || []);
+        } catch { /* choices are a convenience; typing still works */ }
     }
 
     async function loadOptins() {
         try {
             const res = await fetch('/api/sandbox/optins', { credentials: 'same-origin' });
-            renderOptins((await res.json()).workspaces);
+            optinState = (await res.json()).workspaces || {};
+            renderOptins(optinState);
         } catch (err) { optList.innerHTML = `<li class="w-row"><span class="w-row__sub">${esc(err.message)}</span></li>`; }
     }
 
@@ -100,9 +154,9 @@
                 method: 'PUT', credentials: 'same-origin',
                 headers: { 'x-mucli-csrf': token, 'content-type': 'application/json' },
                 body: JSON.stringify({
-                    folder: optForm.folder.value.trim(),
-                    env: split(optForm.env.value, /[,\s]+/),
-                    ro_paths: split(optForm.ro_paths.value, /\n+/),
+                    folder: optForm.elements.namedItem('folder').value.trim(),
+                    env: envNames(),
+                    ro_paths: split(optForm.elements.namedItem('ro_paths').value, /\n+/),
                 }),
             });
             const data = await res.json();
@@ -116,4 +170,5 @@
     window.addEventListener('mu:sandbox-health', ev => render(ev.detail));
     load();
     loadOptins();
+    loadChoices();
 })();

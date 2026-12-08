@@ -3,13 +3,13 @@
     "name": "mucli",
     "slug": "mucli-mobile",
     "scheme": "mucli",
-    "version": "0.7.19",
+    "version": "0.7.20",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "android": {
       "package": "com.mucli.mobile",
-      "versionCode": 51,
+      "versionCode": 52,
       "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

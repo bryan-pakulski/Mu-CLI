@@ -2145,11 +2145,31 @@ document.addEventListener("alpine:init", () => {
             const loaded = new Set(this.loaded || []);
             const live = f => !!f.is_loaded || loaded.has(f.name)
                 || (f.threads || []).some(t => t.is_loaded || loaded.has(t.name));
-            const families = this.families(q);
+            const { active, archived } = this.splitArchived(this.families(q));
             return [
-                { key: "loaded", label: "Loaded", families: families.filter(live) },
-                { key: "unloaded", label: "Not loaded", families: families.filter(f => !live(f)) },
+                { key: "loaded", label: "Loaded", families: active.filter(live) },
+                { key: "unloaded", label: "Not loaded", families: active.filter(f => !live(f)) },
+                { key: "archived", label: "Archive", families: archived },
             ].filter(g => g.families.length);
+        },
+        // Archived conversations leave the active groups but keep their shape: an archived
+        // session takes its threads with it; a thread archived on its own lists under its
+        // session's name in Archive while the session stays active.
+        splitArchived(families) {
+            const active = [];
+            const archived = [];
+            for (const f of families) {
+                if (f.archived_at) { archived.push(f); continue; }
+                const threads = f.threads || [];
+                const kept = threads.filter(t => !t.archived_at);
+                const gone = threads.filter(t => t.archived_at);
+                active.push(gone.length ? { ...f, threads: kept } : f);
+                if (gone.length) archived.push({ ...f, threads: gone, archive_holder: true });
+            }
+            // Most recently archived first.
+            const when = f => Math.max(Number(f.archived_at) || 0, ...(f.threads || []).map(t => Number(t.archived_at) || 0));
+            archived.sort((a, b) => when(b) - when(a));
+            return { active, archived };
         },
         // The same, flat, in sidebar order: a session with its threads directly below.
         rows(q = "") {
@@ -2163,7 +2183,10 @@ document.addEventListener("alpine:init", () => {
         })(),
         isGroupOpen(key, q = "") {
             if (String(q || "").trim()) return true;
-            return (this.groupsOpen || {})[key] !== false;
+            const chosen = (this.groupsOpen || {})[key];
+            // Archive starts closed: it is a record, not working space.
+            if (chosen === undefined) return key !== "archived";
+            return chosen !== false;
         },
         toggleGroup(key, q = "") {
             this.groupsOpen = { ...this.groupsOpen, [key]: !this.isGroupOpen(key, q) };
@@ -2338,6 +2361,20 @@ ${problem.text}`, "error", 16000);
             } finally {
                 settle();
             }
+        },
+        // Archive keeps a session (and the threads beneath it) on disk but moves it to the
+        // Archive group; restore brings it back.
+        async setArchived(name, archived) {
+            const verb = archived ? "archive" : "unarchive";
+            const r = await fetch(`/api/sessions/${encodeURIComponent(name)}/${verb}`, { method: "POST" });
+            if (!r.ok) {
+                const d = await r.json().catch(() => ({}));
+                Alpine.store("toast").show(d.detail || `${archived ? "Archive" : "Restore"} failed (${r.status})`, "error");
+                return false;
+            }
+            Alpine.store("toast").show(archived ? `'${name}' archived` : `'${name}' restored`, "success");
+            await this.load();
+            return true;
         },
         async remove(name) {
             const r = await fetch(`/api/sessions/${encodeURIComponent(name)}`, { method: "DELETE" });
@@ -3565,6 +3602,142 @@ ${problem.text}`, "error", 16000);
                 window.WashSheet?.close();
                 return data;
             } catch (e) { window.WashToast?.show(e.message, "danger"); return null; }
+        },
+        // Per-session Access panel (GET/PUT /api/sessions/{name}/access): what this session
+        // can reach, its pending/active grants, the operator's settings for it, and the
+        // sandbox health in one line with Check again. Opened from the header lock button
+        // and from the "Sandboxed" state line.
+        access: null,
+        accessSession: "",
+        async loadAccess(name) {
+            try {
+                const r = await fetch(`/api/sessions/${encodeURIComponent(name)}/access`, { credentials: "same-origin" });
+                if (r.ok) { this.access = await r.json(); this.accessSession = name; }
+            } catch (e) { console.error("sandbox.loadAccess", e); }
+            return this.access;
+        },
+        accessLabel(sessionType) {
+            if (!["chat", "workspace"].includes(sessionType || "workspace")) return "";
+            const a = this.access && this.access.session === Alpine.store("chat").currentName ? this.access : null;
+            if (a && a.settings.unconfined && (sessionType || "workspace") === "workspace") return "Unconfined";
+            return this.degraded(sessionType) ? "Limited" : "Sandboxed";
+        },
+        async saveAccess(name, patch) {
+            try {
+                const token = (await (await fetch("/api/csrf", { credentials: "same-origin" })).json()).token;
+                const r = await fetch(`/api/sessions/${encodeURIComponent(name)}/access`, {
+                    method: "PUT", credentials: "same-origin",
+                    headers: { "x-mucli-csrf": token, "content-type": "application/json" },
+                    body: JSON.stringify(patch),
+                });
+                const data = await r.json();
+                if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+                this.access = data; this.accessSession = name;
+                window.WashToast?.show("Access saved", "ok");
+                return data;
+            } catch (e) { window.WashToast?.show(e.message, "danger"); return null; }
+        },
+        async checkAgain() {
+            try {
+                const token = (await (await fetch("/api/csrf", { credentials: "same-origin" })).json()).token;
+                const r = await fetch("/api/sandbox/health/run", {
+                    method: "POST", credentials: "same-origin", headers: { "x-mucli-csrf": token },
+                });
+                if (r.ok) this.snapshot = await r.json();
+            } catch (e) { window.WashToast?.show(e.message, "danger"); }
+        },
+        async openAccess(event) {
+            if (!window.WashSheet) return;
+            const name = Alpine.store("chat").currentName;
+            const type = Alpine.store("mode").sessionType || "workspace";
+            const a = await this.loadAccess(name);
+            if (!a) { window.WashToast?.show("Could not load this session's access", "danger"); return; }
+            const body = document.createElement("div");
+            body.className = "w-access";
+            const render = view => {
+                const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+                const caps = view.health.capabilities || {};
+                const s = view.settings;
+                const on = k => caps[k] && caps[k].available;
+                const row = (title, sub, status) => `<li class="w-row"><span class="w-row__main"><span class="w-row__title">${esc(title)}</span>${sub ? `<span class="w-row__sub">${esc(sub)}</span>` : ""}</span>${status ? `<span class="w-state" data-status="${status}">${esc(status === "done" ? "On" : status === "failed" ? "Off" : "")}</span>` : ""}</li>`;
+                const reach = [];
+                if (type === "workspace" && s.unconfined) {
+                    reach.push(row("Shell runs unconfined", "No sandbox: this session's commands see the whole computer, as your user. File tools still stay in the attached folders.", "waiting"));
+                } else {
+                    for (const f of view.folders || []) reach.push(row(f, "Read-write · attached folder", "done"));
+                    if (type === "chat") reach.push(row("Session scratch folder", "Read-write · deleted with the session", on("file_tools") ? "done" : "failed"));
+                    if (view.toolchains.length) reach.push(row("Toolchains", "Read-only · " + view.toolchains.join(", "), "done"));
+                    for (const [folder, o] of Object.entries(view.optins || {})) {
+                        if (!(view.folders || []).includes(folder)) continue;
+                        reach.push(row("Workspace opt-ins", `env: ${o.env.join(", ") || "none"} · read-only: ${o.ro_paths.join(", ") || "none"}`, "done"));
+                    }
+                    if (s.ro_paths.length || s.env.length) reach.push(row("This session only", `env: ${s.env.join(", ") || "none"} · read-only: ${s.ro_paths.join(", ") || "none"}`, "done"));
+                    reach.push(row("Shell", on("bash") ? "Sandboxed bash" : (caps.bash && caps.bash.reason) || "Off", on("bash") ? "done" : "failed"));
+                    reach.push(row("Internet", !s.network ? "Turned off for this session" : on("network") ? "Internet only; your computer and local network are blocked" : (caps.network && caps.network.reason) || "Off", s.network && on("network") ? "done" : "failed"));
+                    reach.push(row("SSH", "Only through an access grant you approve", on("ssh") ? "" : "failed"));
+                }
+                const pending = view.grants.filter(g => g.status === "pending");
+                const active = view.grants.filter(g => g.status === "active");
+                const grantRows = [
+                    ...pending.map(g => `<li class="w-row" data-status="pending"><span class="w-row__main"><span class="w-row__title">Requested: ${esc(this.describe(g))}</span><span class="w-row__sub">${esc(g.reason)}</span></span><button type="button" class="w-btn" data-size="sm" data-variant="secondary" data-review="${esc(g.id)}">Review</button></li>`),
+                    ...active.map(g => `<li class="w-row" data-status="active"><span class="w-row__main"><span class="w-row__title">${esc(this.describe(g))}</span><span class="w-row__sub">${esc(this.remaining(g))} left</span></span><button type="button" class="w-btn" data-size="sm" data-variant="ghost" data-revoke="${esc(g.id)}">Revoke</button></li>`),
+                ];
+                const problems = (view.health.problems || []).map(p => `<li class="w-row"><span class="w-row__main"><span class="w-row__title">${esc(p.title)}${p.affects.length ? ` · turns off ${esc(p.affects.join(", "))}` : ""}</span><span class="w-row__sub">${esc(p.fix || p.detail)}</span>${p.command ? `<code class="w-access__cmd">${esc(p.command)}</code>` : ""}</span></li>`);
+                body.innerHTML = `
+                    <section class="w-access__block" aria-label="Health">
+                        <p class="w-access__headline" data-status="${esc(view.health.status)}">${esc(view.health.headline)}</p>
+                        ${problems.length ? `<ul class="w-rows">${problems.join("")}</ul>` : ""}
+                        <div class="w-btn-row"><button type="button" class="w-btn" data-variant="secondary" data-check-again>Check again</button></div>
+                    </section>
+                    <section class="w-access__block" aria-label="What this session can reach">
+                        <h3 class="w-access__title">What this session can reach</h3>
+                        <ul class="w-rows">${reach.join("")}</ul>
+                    </section>
+                    <section class="w-access__block" aria-label="Access grants">
+                        <h3 class="w-access__title">Access grants</h3>
+                        ${grantRows.length ? `<ul class="w-rows">${grantRows.join("")}</ul>` : `<p class="w-access__empty">None. The agent asks with request_access; you approve each one here.</p>`}
+                    </section>
+                    <section class="w-access__block" aria-label="Settings for this session">
+                        <h3 class="w-access__title">Settings for this session</h3>
+                        <form class="w-form" data-access-form>
+                            <label class="w-field w-field--check"><input type="checkbox" name="network"${s.network ? " checked" : ""}> <span class="w-field__label">Internet access</span></label>
+                            <label class="w-field"><span class="w-field__label">Environment variables (names)</span><input class="w-input" name="env" value="${esc(s.env.join(", "))}" placeholder="KUBECONFIG"></label>
+                            <label class="w-field"><span class="w-field__label">Extra read-only folders (one per line)</span><textarea class="w-input" name="ro_paths" rows="2">${esc(s.ro_paths.join("\n"))}</textarea></label>
+                            <label class="w-field"><span class="w-field__label">Default grant length (minutes)</span><input class="w-input" type="number" min="1" max="480" name="grant_minutes" value="${esc(s.grant_minutes)}"></label>
+                            ${type === "workspace" ? `<label class="w-field w-field--check"><input type="checkbox" name="unconfined"${s.unconfined ? " checked" : ""}> <span class="w-field__label">Run this session's shell unconfined (for working on Mu itself)</span></label>` : ""}
+                            <div class="w-btn-row"><button type="submit" class="w-btn" data-variant="primary">Save</button></div>
+                        </form>
+                    </section>`;
+                body.querySelector("[data-check-again]").onclick = async () => { await this.checkAgain(); render(await this.loadAccess(name)); };
+                body.querySelectorAll("[data-revoke]").forEach(b => b.onclick = async () => { await this.decide(b.dataset.revoke, "revoke"); render(await this.loadAccess(name)); });
+                body.querySelectorAll("[data-review]").forEach(b => b.onclick = ev => this.review(view.grants.find(g => g.id === b.dataset.review), ev));
+                const form = body.querySelector("[data-access-form]");
+                form.onsubmit = async ev => {
+                    ev.preventDefault();
+                    const split = (v, re) => String(v || "").split(re).map(x => x.trim()).filter(Boolean);
+                    const patch = {
+                        network: form.network.checked,
+                        env: split(form.env.value, /[\s,]+/),
+                        ro_paths: split(form.ro_paths.value, /\n+/),
+                        grant_minutes: Number(form.grant_minutes.value) || 15,
+                    };
+                    if (form.unconfined) {
+                        if (form.unconfined.checked && !s.unconfined
+                            && !window.confirm("Run this session's shell with no sandbox? Its commands will see your whole computer.")) return;
+                        patch.unconfined = form.unconfined.checked;
+                    }
+                    const saved = await this.saveAccess(name, patch);
+                    if (saved) render(saved);
+                };
+            };
+            render(a);
+            window.WashSheet.open({
+                title: "Access",
+                state: `${name} · ${type} session`,
+                body,
+                from: event && event.currentTarget,
+                focus: true,
+            });
         },
         review(grant, event) {
             if (!window.WashSheet) return;

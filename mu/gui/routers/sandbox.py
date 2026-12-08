@@ -9,6 +9,8 @@ Re-running only probes the host; it changes nothing.
 
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -32,7 +34,12 @@ async def sandbox_health_run(request: Request):
 
 
 def publish_changes(bus) -> None:
-    """Push every refreshed snapshot to connected clients as ``sandbox_health``."""
+    """Push every refreshed snapshot to connected clients as ``sandbox_health``.
+
+    Also keeps the bus for ``session_access`` events (per-session settings changed).
+    """
+    global _bus
+    _bus = bus
     health.subscribe(lambda snap: bus.publish_threadsafe(dict(snap.to_dict(), kind="sandbox_health")))
 
 
@@ -45,6 +52,18 @@ async def sandbox_optins():
     from mu.sandbox import optins
 
     return {"workspaces": {folder: o.to_dict() for folder, o in optins.load_all().items()}}
+
+
+@router.get("/api/sandbox/optins/choices")
+async def sandbox_optin_choices():
+    """What the opt-in form can offer: known workspace folders and variable names (no values)."""
+    import os
+
+    from mu.sandbox import optins
+    from utils import config
+
+    folders = await run_in_threadpool(optins.session_folders, os.path.join(config.HISTORY_DIR, "sessions"))
+    return {"folders": folders, "env": optins.env_name_choices()}
 
 
 @router.put("/api/sandbox/optins")
@@ -143,3 +162,66 @@ def publish_grants(bus) -> None:
             {"kind": "sandbox_grant", "event": event, "grant": grant.to_dict()}
         )
     )
+
+
+# ---------------------------------------------------------------- per-session access
+# What one session can reach, plus its operator-only settings (mu/sandbox/session_access.py).
+
+
+def _session_access_view(name: str, folders: list | None = None) -> dict:
+    from mu.sandbox import grants, health, optins, session_access
+    from mu.sandbox.workspace import toolchain_paths
+
+    access = session_access.get(name)
+    snap = health.snapshot()
+    return {
+        "session": name,
+        "folders": list(folders or []),
+        "settings": access.to_dict(),
+        "health": {"status": snap.status, "headline": snap.headline(), "problems": snap.problems(),
+                   "capabilities": {k: asdict(c) for k, c in snap.capabilities.items()}},
+        "toolchains": toolchain_paths(),
+        "optins": {folder: o.to_dict() for folder, o in optins.load_all().items()},
+        "grants": [g.to_dict() for g in grants.STORE.list(name, include_ended=False)],
+    }
+
+
+@router.get("/api/sessions/{name}/access")
+async def session_access_get(name: str, request: Request):
+    return await run_in_threadpool(_session_access_view, name, _folders_of(request, name))
+
+
+def _folders_of(request: Request, name: str) -> list:
+    from mu.gui.routers.sessions import _workspace_paths_for
+
+    try:
+        return _workspace_paths_for(request, name)
+    except Exception:  # noqa: BLE001 — unknown session: no folders, still show its settings
+        return []
+
+
+@router.put("/api/sessions/{name}/access")
+async def session_access_put(name: str, request: Request):
+    from fastapi import HTTPException
+
+    from mu.sandbox import grants, session_access
+
+    csrf.check_request(request)
+    body = await request.json()
+    current = session_access.get(name).to_dict()
+    merged = {**current, **{k: body[k] for k in current if k in body}}
+    try:
+        session_access.set_for(name, session_access.SessionAccess(**merged), actor=_operator(request))
+    except (session_access.SessionAccessError, grants.GrantError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    view = await run_in_threadpool(_session_access_view, name, _folders_of(request, name))
+    _publish_access(name)
+    return view
+
+
+_bus = None
+
+
+def _publish_access(name: str) -> None:
+    if _bus is not None:
+        _bus.publish_threadsafe({"kind": "session_access", "session": name})

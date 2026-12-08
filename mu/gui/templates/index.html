@@ -121,6 +121,14 @@
                 x-show="$store.sessions.isLoaded(s.name) && s.name !== $store.chat.currentName"
                 title="Unload {{ 'thread' if thread else 'session' }}" :aria-label="'Unload ' + s.name"
                 @click.stop="$store.sessions.unload(s.name)">unload</button>
+        <button type="button" class="row-action w-session__action"
+                x-show="!s.archived_at && !s.archive_holder" :disabled="s.name === $store.chat.currentName"
+                title="Archive {{ 'thread' if thread else 'session and its threads' }}" :aria-label="'Archive ' + s.name"
+                @click.stop="$store.sessions.setArchived(s.name, true)">{{ w.icon("archive", size="sm") }}</button>
+        <button type="button" class="row-action w-session__action"
+                x-show="s.archived_at" title="Restore {{ 'thread' if thread else 'session and its threads' }}"
+                :aria-label="'Restore ' + s.name"
+                @click.stop="$store.sessions.setArchived(s.name, false)">restore</button>
         <button type="button" class="row-action row-action-danger w-session__action" data-tone="danger"
                 :disabled="s.name === $store.chat.currentName"
                 title="Delete {{ 'thread' if thread else 'session' }}" :aria-label="'Delete ' + s.name"

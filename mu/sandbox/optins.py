@@ -87,6 +87,48 @@ def validate(optins: WorkspaceOptIns) -> WorkspaceOptIns:
     return WorkspaceOptIns(env=env, ro_paths=paths)
 
 
+# Set by the sandbox itself, so offering them as opt-ins would only confuse.
+_SANDBOX_OWNED_ENV = frozenset({"PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "SHLVL", "_", "TMPDIR"})
+
+
+def env_name_choices() -> List[str]:
+    """Names (never values) of this machine's variables that could be opted in."""
+    return sorted(
+        name for name in os.environ
+        if _ENV_NAME.match(name) and name not in PROVIDER_KEY_NAMES and name not in _SANDBOX_OWNED_ENV
+    )
+
+
+def session_folders(sessions_root: str) -> List[str]:
+    """Workspace folders attached to saved sessions, most common first.
+
+    ``folder_context`` is saved before the history (manager.py), so only the head of
+    each ``session.json`` is read.
+    """
+    counts: Dict[str, int] = {}
+    decoder = json.JSONDecoder()
+    try:
+        names = os.listdir(sessions_root)
+    except OSError:
+        return []
+    for name in names:
+        try:
+            with open(os.path.join(sessions_root, name, "session.json"), encoding="utf-8") as handle:
+                head = handle.read(2 * 1024 * 1024)
+            colon = head.index(":", head.index('"folder_context"'))
+            start = colon + 1
+            while head[start:start + 1].isspace():
+                start += 1
+            value, _ = decoder.raw_decode(head, start)
+        except (OSError, ValueError):
+            continue
+        folders = value.get("folders") if isinstance(value, dict) else None
+        for folder in folders or []:
+            if isinstance(folder, str) and os.path.isabs(folder):
+                counts[folder] = counts.get(folder, 0) + 1
+    return sorted(counts, key=lambda f: (-counts[f], f))
+
+
 def load_all() -> Dict[str, WorkspaceOptIns]:
     try:
         with open(_store_path(), encoding="utf-8") as handle:

@@ -130,8 +130,14 @@ def shell_profile(folder_context: Any, session_type: str, workdir: str) -> Optio
     from mu.sandbox.scratch import ensure_scratch, scratch_root
     from mu.tools.capabilities import normalize_session_type
 
+    from mu.sandbox import session_access
+
     kind = normalize_session_type(session_type)
     if kind in ("container", "orchestration") or _outer_boundary:
+        return None
+    access = session_access.get(session_access.scope_of(folder_context) or "")
+    if access.unconfined and kind == "workspace":
+        # Operator-only switch for working on Mu itself; shown in the Access panel.
         return None
     reason = runner.unavailable_reason()
     if reason:
@@ -141,12 +147,24 @@ def shell_profile(folder_context: Any, session_type: str, workdir: str) -> Optio
         scratch = scratch_root(folder_context)
         if not scratch:
             raise runner.SandboxUnavailable("chat session has no scratch folder")
-        return apply_grants(chat_profile(ensure_scratch(scratch), cwd), folder_context)
-    folders = list(getattr(folder_context, "folders", None) or [])
-    home_dir = getattr(folder_context, "sandbox_home", None) or os.path.join(
-        os.path.expanduser(os.environ.get("MUCLI_HOME", "~/.mucli")), "sandbox-home", "_unnamed"
-    )
-    return apply_grants(workspace_profile(folders, cwd, home_dir), folder_context)
+        profile = chat_profile(ensure_scratch(scratch), cwd)
+    else:
+        folders = list(getattr(folder_context, "folders", None) or [])
+        home_dir = getattr(folder_context, "sandbox_home", None) or os.path.join(
+            os.path.expanduser(os.environ.get("MUCLI_HOME", "~/.mucli")), "sandbox-home", "_unnamed"
+        )
+        profile = workspace_profile(folders, cwd, home_dir)
+    return apply_grants(apply_session_access(profile, access), folder_context)
+
+
+def apply_session_access(profile: SandboxProfile, access) -> SandboxProfile:
+    """Add this session's own settings (mu/sandbox/session_access.py) to ``profile``."""
+    if not access.network:
+        profile.network = "none"
+    profile.ro_binds = [*profile.ro_binds, *(p for p in access.ro_paths if os.path.exists(p))]
+    passed = {name: os.environ[name] for name in access.env if name in os.environ}
+    profile.env = {**passed, **profile.env}
+    return profile
 
 
 def apply_grants(profile: SandboxProfile, folder_context: Any) -> SandboxProfile:

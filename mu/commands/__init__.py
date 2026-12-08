@@ -159,6 +159,7 @@ def _load_command_modules() -> None:
     from . import loop  # noqa: F401 — registers /loop
     from . import sandbox  # noqa: F401 — registers /sandbox
     from . import grants  # noqa: F401 — registers /grants
+    from . import access  # noqa: F401 — registers /access
 
 
 _load_command_modules()

@@ -73,6 +73,9 @@ def _approval_target(tool_args: Any) -> str:
 
 
 class WebUI(BaseUI):
+    # A person answers this UI's prompts (web and Android), so access requests ask here.
+    asks_operator = True
+
     def __init__(
         self,
         bus: EventBus,

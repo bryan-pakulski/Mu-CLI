@@ -20,11 +20,21 @@
         <span class="w-chathead__thread product-crumb-thread" x-show="$store.threads.groupRoster.length > 1" x-cloak
               x-text="(($store.threads.groupRoster.find(t => t.session_name === $store.chat.currentName) || {}).title) || 'Thread'"></span>
     </h1>
-    {#- Sandbox state (mu/sandbox/health.py): shown only when this session's sandbox has
-        turned something off, with the reason; Settings → Sandbox has the fix. -#}
-    <a class="w-state w-chathead__state" href="/settings#set-sandbox" data-sandbox-state
-       x-show="$store.sandbox.degraded($store.mode.sessionType)" x-cloak
-       x-text="$store.sandbox.degraded($store.mode.sessionType)"></a>
+    {#- This session's access (mu/sandbox/session_access.py): the lock button is always there
+        for chat and workspace sessions and opens the session's Access panel; the short state
+        line appears only when something is off and opens the same panel. -#}
+    <button type="button" class="w-btn w-chathead__access" data-variant="ghost" data-size="sm" data-session-access
+            x-show="['chat', 'workspace'].includes($store.mode.sessionType || 'workspace')" x-cloak
+            :data-tone="$store.sandbox.accessLabel($store.mode.sessionType) === 'Sandboxed' ? null : 'attention'"
+            @click="$store.sandbox.openAccess($event)"
+            :aria-label="`Access: ${$store.sandbox.accessLabel($store.mode.sessionType)}`">
+        <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use :href="`/static/icons/wash.svg#i-${$store.sandbox.accessLabel($store.mode.sessionType) === 'Unconfined' ? 'unlock' : 'lock'}`"></use></svg>
+        <span x-text="$store.sandbox.accessLabel($store.mode.sessionType)"></span>
+    </button>
+    <button type="button" class="w-state w-chathead__state" data-sandbox-state
+            x-show="$store.sandbox.degraded($store.mode.sessionType)" x-cloak
+            @click="$store.sandbox.openAccess($event)"
+            x-text="$store.sandbox.degraded($store.mode.sessionType)"></button>
     {#- Access grants (mu/sandbox/grants.py) for this session: pending requests open the
         review sheet (approve, narrow, deny); active grants show time left and Revoke. -#}
     <ul class="w-chathead__grants" data-sandbox-grants

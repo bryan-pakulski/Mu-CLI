@@ -16,7 +16,7 @@
             <span class="welcome-entry-copy w-choice__copy">
                 <strong class="w-welcome__title">Continue</strong>
                 <small class="w-welcome__meta" x-text="sessions.length
-                    ? `${sortedSessions()[0].name} · ${sessions.length} saved session${sessions.length === 1 ? '' : 's'}`
+                    ? `${sessionFamilies()[0].name} · ${sessionFamilies().length} saved session${sessionFamilies().length === 1 ? '' : 's'}`
                     : 'No saved sessions yet'">Your saved sessions</small>
             </span>
             <span class="welcome-entry-arrow w-welcome__arrow" aria-hidden="true">›</span>
@@ -60,28 +60,55 @@
                 <template x-if="!sessions.length">
                     <div class="welcome-empty w-empty" data-size="sm"><div class="w-empty__art" aria-hidden="true"><svg class="w-icon" focusable="false"><use href="/static/icons/wash.svg#i-folder-open"></use></svg></div><h3 class="w-empty__title">No saved sessions</h3><p class="w-empty__body">Create one to begin.</p></div>
                 </template>
-                <template x-for="s in sortedSessions()" :key="s.name">
-                    <article class="welcome-session-row" role="button" tabindex="0"
-                             :class="{'is-current': !!s.is_current, 'is-loaded': !!s.is_loaded, 'is-busy': !!s.is_busy}"
-                             @click="loadSession(s.name)"
-                             @keydown.enter.prevent="loadSession(s.name)"
-                             @keydown.space.prevent="loadSession(s.name)"
-                             :aria-label="`Open session ${s.name}${sessionState(s) ? ' (' + sessionState(s).toLowerCase() + ')' : ''}`">
-                        <span class="session-kind" x-html="sessionAvatarMarkup(s.name, s.session_type, 'lg')" aria-hidden="true"></span>
-                        <div class="welcome-session-copy">
-                            <strong x-text="s.name"></strong>
-                            <small x-text="`${s.session_type || 'workspace'} · ${formatDate(s.modified_at)}`"></small>
-                        </div>
-                        <span class="welcome-session-state" x-show="sessionState(s)" x-text="sessionState(s)"
-                              :class="{'is-current': !!s.is_current, 'is-busy': !!s.is_busy}"
-                              :title="sessionStateHint(s)"></span>
-                        <div class="welcome-session-spacer" aria-hidden="true">
-                        </div>
-                        <span class="welcome-session-open" aria-hidden="true">→</span>
-                        <button class="welcome-row-icon danger-text" type="button"
-                                @click.stop="$store.confirm.ask(`Delete session '${s.name}'?`, $event, () => removeSession(s.name), {danger:true})"
-                                :aria-label="`Delete session ${s.name}`" title="Delete session">⌫</button>
-                    </article>
+                <template x-for="f in sessionFamilies()" :key="f.name">
+                    <div class="welcome-session-family" role="group" :aria-label="`Session ${f.name}`">
+                        <article class="welcome-session-row" role="button" tabindex="0"
+                                 :class="{'is-current': !!f.is_current, 'is-loaded': !!f.is_loaded, 'is-busy': !!f.is_busy}"
+                                 @click="loadSession(f.name)"
+                                 @keydown.enter.prevent="loadSession(f.name)"
+                                 @keydown.space.prevent="loadSession(f.name)"
+                                 :aria-label="`Open session ${f.name}${sessionState(f) ? ' (' + sessionState(f).toLowerCase() + ')' : ''}`">
+                            <span class="session-kind" x-html="sessionAvatarMarkup(f.name, f.session_type, 'lg')" aria-hidden="true"></span>
+                            <div class="welcome-session-copy">
+                                <strong x-text="f.name"></strong>
+                                <small x-text="sessionMeta(f)" :title="sessionWhenTitle(f)"></small>
+                            </div>
+                            <span class="welcome-session-state" x-show="sessionState(f)" x-text="sessionState(f)"
+                                  :class="{'is-current': !!f.is_current, 'is-busy': !!f.is_busy}"
+                                  :title="sessionStateHint(f)"></span>
+                            <div class="welcome-session-spacer" aria-hidden="true">
+                            </div>
+                            <span class="welcome-session-open" aria-hidden="true">→</span>
+                            <button class="welcome-row-icon danger-text" type="button"
+                                    @click.stop="$store.confirm.ask(`Delete session '${f.name}'?`, $event, () => removeSession(f.name), {danger:true})"
+                                    :aria-label="`Delete session ${f.name}`" title="Delete session">⌫</button>
+                        </article>
+
+                        <template x-for="t in f.threads" :key="t.name">
+                            <article class="welcome-session-row welcome-session-row--thread" role="button" tabindex="0"
+                                     :class="{'is-current': !!t.is_current, 'is-loaded': !!t.is_loaded, 'is-busy': !!t.is_busy}"
+                                     @click="loadSession(t.name)"
+                                     @keydown.enter.prevent="loadSession(t.name)"
+                                     @keydown.space.prevent="loadSession(t.name)"
+                                     :aria-label="`Open thread ${t.thread_title || t.name}${sessionState(t) ? ' (' + sessionState(t).toLowerCase() + ')' : ''}`">
+                                <span class="session-kind" x-html="sessionAvatarMarkup(t.name, t.session_type, 'sm')" aria-hidden="true"></span>
+                                <div class="welcome-session-copy">
+                                    <strong x-text="t.thread_title || t.name"></strong>
+                                    <small x-text="sessionWhen(t)" :title="sessionWhenTitle(t)"></small>
+                                </div>
+                                <span class="welcome-session-state" x-show="sessionState(t)" x-text="sessionState(t)"
+                                      :class="{'is-current': !!t.is_current, 'is-busy': !!t.is_busy}"
+                                      :title="sessionStateHint(t)"></span>
+                                <div class="welcome-session-spacer" aria-hidden="true">
+                                </div>
+                                <span class="welcome-session-open" aria-hidden="true">→</span>
+                                <button class="welcome-row-icon danger-text" type="button"
+                                        @click.stop="$store.confirm.ask(`Delete session '${t.name}'?`, $event, () => removeSession(t.name), {danger:true})"
+                                        :aria-label="`Delete session ${t.name}`" title="Delete session">⌫</button>
+                            </article>
+
+                        </template>
+                    </div>
                 </template>
             </div>
             <footer class="welcome-modal-foot welcome-modal-foot-light w-modal__foot">
@@ -353,7 +380,20 @@ function welcomeView() {
         sessionState(s){ if(!s) return ''; if(s.is_current) return 'Active'; if(s.is_busy) return 'Working'; if(s.is_loaded) return 'Loaded'; return ''; },
         sessionStateHint(s){ const st=this.sessionState(s); return st==='Active' ? 'Currently focused in this window' : st==='Working' ? 'Loaded and mid-turn' : st==='Loaded' ? 'Loaded in memory' : ''; },
         sessionRank(s){ return s.is_current ? 0 : s.is_busy ? 1 : s.is_loaded ? 2 : 3; },
-        sortedSessions(){ return (this.sessions||[]).map((s,i)=>[s,i]).sort((a,b)=>(this.sessionRank(a[0])-this.sessionRank(b[0]))||(a[1]-b[1])).map(x=>x[0]); },
+        // Sessions with their threads beneath them, like the sidebar: a thread lists under its
+        // group's root session (thread_parent). A family ranks by its most active member.
+        sessionFamilies(){
+            const byName=new Map((this.sessions||[]).filter(s=>!s.archived_at).map((s,i)=>[s.name,{...s,threads:[],order:i}]));
+            const roots=[];
+            for(const s of byName.values()){ const parent=s.thread_parent&&byName.get(s.thread_parent); if(parent) parent.threads.push(s); else roots.push(s); }
+            for(const r of roots) r.threads.sort((a,b)=>(a.thread_created_at||0)-(b.thread_created_at||0));
+            const rank=r=>Math.min(this.sessionRank(r),...r.threads.map(t=>this.sessionRank(t)));
+            return roots.sort((a,b)=>(rank(a)-rank(b))||(a.order-b.order));
+        },
+        // Same wording as the sidebar and the Android app: just now, 5m, 3h, 3d, 2w, 4mo, 1y ago.
+        sessionWhen(s){ const ts=Number(s&&s.modified_unix); return ts ? Alpine.store('sessions').relativeTime(ts) : ''; },
+        sessionWhenTitle(s){ return s&&s.modified_unix ? `Last active ${new Date(s.modified_unix*1000).toLocaleString()}` : ''; },
+        sessionMeta(s){ const n=(s.threads||[]).length; return [s.session_type||'workspace', n ? `${n} thread${n===1?'':'s'}` : '', this.sessionWhen(s)].filter(Boolean).join(' · '); },
         formatDate(value){ if(!value)return 'unknown'; try{return new Date(value).toLocaleString();}catch{return value;} },
         syncContainerName(){ if(!this.form.containerName || this.form.containerName.startsWith('mucli-')) this.form.containerName=`mucli-${this.form.name||'session'}`; },
         lineCount(value){ return String(value||'').split(/\r?\n/).filter(x=>x.trim()).length; },

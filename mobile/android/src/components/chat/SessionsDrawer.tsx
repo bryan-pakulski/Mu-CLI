@@ -56,7 +56,8 @@ export function canDeleteThread(thread: ThreadSummary, activeSessionName: string
   return !!activeSessionName && thread.session_name !== activeSessionName && !ACTIVE_THREAD.includes(thread.status);
 }
 
-export type SessionFamily = { session: SessionSummary; threads: SessionSummary[] };
+/** archiveHolder: the session row only carries archived threads into Archive; the session itself is active. */
+export type SessionFamily = { session: SessionSummary; threads: SessionSummary[]; archiveHolder?: boolean };
 
 /** Sessions with their threads beneath them (oldest first); a thread whose parent is not listed stands alone. */
 export function nestSessions(sessions: readonly SessionSummary[], activeName?: string | null): SessionFamily[] {
@@ -69,14 +70,32 @@ export function nestSessions(sessions: readonly SessionSummary[], activeName?: s
   }));
 }
 
-export type SessionGroup = { key: 'loaded' | 'unloaded'; label: string; families: SessionFamily[] };
+export type SessionGroup = { key: 'loaded' | 'unloaded' | 'archived'; label: string; families: SessionFamily[] };
 
-/** Loaded families first, then the rest; a family is loaded when its session or any thread is. Empty groups are left out. */
+/**
+ * Loaded families first, then the rest, then Archive. A family is loaded when its session or any
+ * thread is. An archived session takes its threads to Archive; a thread archived on its own lists
+ * there under its session's name while the session stays active. Empty groups are left out.
+ */
+/** When a family went to Archive: the session's own time, or its most recently archived thread. */
+function archivedWhen(f: SessionFamily): number {
+  return Math.max(Number(f.session.archived_at) || 0, ...f.threads.map(t => Number(t.archived_at) || 0));
+}
+
 export function groupFamilies(families: readonly SessionFamily[]): SessionGroup[] {
+  const active: SessionFamily[] = [];
+  const archived: SessionFamily[] = [];
+  for (const f of families) {
+    if (f.session.archived_at) { archived.push(f); continue; }
+    const gone = f.threads.filter(t => !!t.archived_at);
+    active.push(gone.length ? { ...f, threads: f.threads.filter(t => !t.archived_at) } : f);
+    if (gone.length) archived.push({ session: f.session, threads: gone, archiveHolder: true });
+  }
   const live = (f: SessionFamily) => !!f.session.is_loaded || f.threads.some(t => !!t.is_loaded);
   const groups: SessionGroup[] = [
-    { key: 'loaded', label: 'Loaded', families: families.filter(live) },
-    { key: 'unloaded', label: 'Not loaded', families: families.filter(f => !live(f)) },
+    { key: 'loaded', label: 'Loaded', families: active.filter(live) },
+    { key: 'unloaded', label: 'Not loaded', families: active.filter(f => !live(f)) },
+    { key: 'archived', label: 'Archive', families: archived.sort((a, b) => archivedWhen(b) - archivedWhen(a)) },
   ];
   return groups.filter(g => g.families.length > 0);
 }
@@ -268,13 +287,31 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
     ]);
   };
 
+  const setArchived = async (session: SessionSummary, archived: boolean) => {
+    setMenu(null);
+    try {
+      await (archived ? sessionsApi.archive(session.name) : sessionsApi.unarchive(session.name));
+      if (archived && activeSessionName === session.name) { setActiveSession(null); setActiveProviderModel(null, null); }
+      void load();
+    } catch (cause) {
+      Alert.alert(archived ? 'Could not archive' : 'Could not restore', cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const archiveItem = (session: SessionSummary, what: string) => session.archived_at
+    ? { key: 'restore', label: 'Restore', icon: 'archive' as const, onPress: () => { void setArchived(session, false); } }
+    : { key: 'archive', label: `Archive ${what}`, icon: 'archive' as const, disabled: !!session.is_busy, reason: session.is_busy ? 'A turn is running' : undefined,
+        onPress: () => { void setArchived(session, true); } };
+
   const sessionMenu = (session: SessionSummary) => setMenu({ title: session.name, items: [
     { key: 'unload', label: 'Unload', icon: 'circle-minus', disabled: !session.is_loaded, reason: 'Not loaded', onPress: () => { setMenu(null); unload(session); } },
+    archiveItem(session, 'session'),
     { key: 'delete', label: 'Delete', icon: 'trash-2', tone: 'danger', onPress: () => { setMenu(null); remove(session); } },
   ] });
 
   const threadMenu = (session: SessionSummary) => setMenu({ title: session.thread_title || session.name, items: [
     { key: 'unload', label: 'Unload', icon: 'circle-minus', disabled: !session.is_loaded, reason: 'Not loaded', onPress: () => { setMenu(null); unload(session); } },
+    archiveItem(session, 'thread'),
     { key: 'delete', label: 'Delete thread', icon: 'trash-2', tone: 'danger', disabled: !!threadDeleteBlock(session),
       reason: threadDeleteBlock(session) || undefined, onPress: () => { setMenu(null); removeThread(session); } },
   ] });

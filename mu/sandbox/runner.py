@@ -58,15 +58,27 @@ def unavailable_reason() -> Optional[str]:
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"bwrap probe failed: {exc}"
     if result.returncode != 0:
-        detail = (result.stderr or "").strip().splitlines()[-1:] or [f"exit {result.returncode}"]
-        return f"unprivileged user namespaces unavailable: {detail[0]}"
+        detail = ((result.stderr or "").strip().splitlines()[-1:] or [f"exit {result.returncode}"])[0]
+        if "execvp" in detail or "No such file" in detail:
+            # The namespace was created; the program inside couldn't start.
+            return f"sandbox started but could not run a program: {detail}"
+        return f"unprivileged user namespaces unavailable: {detail}"
     return None
 
 
 def _symlink_args() -> List[str]:
+    """Recreate the host's top-level layout for /bin, /sbin, /lib, /lib64 ….
+
+    Distros differ: Arch points /lib64 at usr/lib, Fedora and Debian at usr/lib64,
+    and some keep real directories. Copy what the host has instead of assuming,
+    or the dynamic loader isn't found and nothing can run in the sandbox.
+    """
     args: List[str] = []
-    for target, link in SYSTEM_SYMLINKS:
-        args += ["--symlink", target, link]
+    for _, link in SYSTEM_SYMLINKS:
+        if os.path.islink(link):
+            args += ["--symlink", os.readlink(link), link]
+        elif os.path.isdir(link):
+            args += ["--ro-bind", link, link]
     return args
 
 

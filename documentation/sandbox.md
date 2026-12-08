@@ -92,7 +92,9 @@ The GUI checks the tag again and refuses any request whose grant isn't active, o
 
 ## Health checks
 
-`mu/sandbox/health.py` checks bwrap, user namespaces, seccomp, `openat2`, a real sandbox run with an escape attempt, `pasta`, the SSH agent, and session storage.
+`mu/sandbox/health.py` checks bwrap, user namespaces, seccomp, `openat2`, a real sandbox run with an escape attempt, `pasta`, the network lockdown, toolchains, the SSH agent, and session storage.
+
+Results lead with a plain summary, for example "Shell, network and SSH are off. Fix below, then check again." Each root cause is listed once, with what it turns off, its fix and a command to copy. A check that only fails because an earlier one did shows as "waiting on …" instead of as another error. The raw checks sit under Details.
 
 The results turn capabilities on or off:
 
@@ -105,9 +107,30 @@ The results turn capabilities on or off:
 
 Where you see them:
 
-- **Web:** Settings → Sandbox, with a Re-run button. The session header names what's off.
-- **Android:** Settings → Sandbox.
-- **Terminal:** `/sandbox health` and `/sandbox health run`, plus a notice at startup.
+- **Web:** Settings → Sandbox, with **Check again** at the top, and in each session's Access panel.
+- **Android:** Settings → Sandbox, and each session's Access screen.
+- **Terminal:** `/sandbox health`, `/sandbox health run` and `/access check`, plus a notice at startup.
+
+The SSH agent is found through `SSH_AUTH_SOCK` or the standard per-user sockets, so Mu doesn't depend on how it was launched.
+
+## Per-session access
+
+Each chat and workspace session has its own Access view:
+
+- **Web:** the lock button in the session header (it reads Sandboxed, Unconfined or what's off). The short "off" line opens the same panel.
+- **Android:** the chat menu → Access.
+- **Terminal:** `/access`.
+
+It shows what the session reaches (folders, toolchains, opt-ins, network, SSH), its pending and active grants, the health summary, and its settings. Only you can change the settings; tools can't:
+
+| Setting | Effect |
+|---|---|
+| Network | Turns internet off for this session's shell |
+| Read-only folders, environment variables | Added for this session only, checked like opt-ins |
+| Default grant length | Used when the agent doesn't ask for one |
+| Unconfined (workspace only) | The shell runs without the sandbox. For working on Mu itself. File tools keep their folder limits |
+
+Settings are kept in Mu's state folder, which sandboxes and tools can't reach. Terminal: `/access network on|off`, `/access unconfined on|off`, `/access grant-minutes N`.
 
 ## Fails closed
 
@@ -123,7 +146,6 @@ The sandbox never falls back to a plain host shell.
 
 ## Known gaps
 
-- A port grant for the orchestration endpoint port connects directly instead of through the read-only listener.
-- codex can write its own login folder (`~/.codex`) inside its sandbox.
-- The health checks don't yet test the network lockdown itself.
+- Sandboxed commands use IPv4 only.
 - Docker access from a sandbox isn't supported.
+- A sandbox can't start another sandbox. Running Mu's own sandbox tests needs an unconfined session.

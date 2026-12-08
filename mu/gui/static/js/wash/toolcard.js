@@ -88,7 +88,7 @@
     }
 
     var PRIMARY_KEYS = ['path', 'file_path', 'filepath', 'filename', 'file', 'paths', 'files', 'command', 'cmd',
-        'query', 'pattern', 'search', 'url', 'urls', 'task', 'goal', 'name', 'key', 'title', 'text'];
+        'query', 'pattern', 'search', 'url', 'urls', 'task', 'goal', 'name', 'key', 'title', 'text', 'target'];
 
     var SEARCH_KEYS = ['query', 'pattern', 'search', 'regex', 'text'];
 

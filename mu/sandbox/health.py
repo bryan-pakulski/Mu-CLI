@@ -10,6 +10,7 @@ so installing bwrap takes effect without a restart).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +25,15 @@ from mu.sandbox.safe_fs import SafeRoot, openat2_available
 from mu.sandbox.seccomp import seccomp_available
 
 OK, WARN, FAIL = "ok", "warn", "fail"
+# Not run because an earlier check failed; the earlier check is the problem to fix.
+BLOCKED = "blocked"
+
+CAPABILITY_LABELS = {
+    "file_tools": ("File tools work", "File tools off"),
+    "bash": ("Shell works", "Shell off"),
+    "network": ("Internet works; your computer and local network stay blocked", "Network off"),
+    "ssh": ("SSH works through your agent", "SSH off"),
+}
 
 
 @dataclass(frozen=True)
@@ -39,6 +49,7 @@ class Check:
 class Capability:
     available: bool
     reason: str = ""
+    cause: str = ""  # id of the check to fix
 
 
 @dataclass
@@ -52,13 +63,66 @@ class Snapshot:
         states = {c.status for c in self.checks}
         return FAIL if FAIL in states else WARN if WARN in states else OK
 
+    def problems(self) -> List[Dict]:
+        """One entry per root cause, with what it turns off and how to fix it.
+
+        Checks that are only blocked by an earlier failure are not listed; their cause is.
+        Warnings that turn nothing off (e.g. hidden toolchains) are listed after failures.
+        """
+        by_id = {c.id: c for c in self.checks}
+        affects: Dict[str, List[str]] = {}
+        for name, cap in self.capabilities.items():
+            if not cap.available and cap.cause:
+                affects.setdefault(cap.cause, []).append(name)
+        out = []
+        for c in self.checks:
+            if c.status in (OK, BLOCKED) or (c.status == FAIL and c.id not in affects and not c.fix):
+                continue
+            turned_off = affects.get(c.id, [])
+            out.append({
+                "check": c.id,
+                "title": c.title,
+                "detail": c.detail,
+                "fix": c.fix,
+                "command": _command_in(c.fix),
+                "affects": turned_off,
+                "severity": FAIL if turned_off else WARN,
+            })
+        for cause, names in affects.items():  # a cause not among the checks (defensive)
+            if cause not in by_id:
+                out.append({"check": cause, "title": cause, "detail": "", "fix": "", "command": "",
+                            "affects": names, "severity": FAIL})
+        return sorted(out, key=lambda p: p["severity"] != FAIL)
+
+    def headline(self) -> str:
+        off = [CAPABILITY_LABELS[k][1].replace(" off", "").lower()
+               for k, c in self.capabilities.items() if not c.available]
+        if not off:
+            return "Everything works."
+        return f"{_join(off).capitalize()} {'is' if len(off) == 1 else 'are'} off. Fix below, then check again."
+
     def to_dict(self) -> Dict:
         return {
             "checked_at": self.checked_at,
             "status": self.status,
+            "headline": self.headline(),
+            "problems": self.problems(),
             "checks": [asdict(c) for c in self.checks],
-            "capabilities": {k: asdict(v) for k, v in self.capabilities.items()},
+            "capabilities": {
+                k: dict(asdict(v), label=CAPABILITY_LABELS[k][0 if v.available else 1])
+                for k, v in self.capabilities.items()
+            },
         }
+
+
+def _join(items: List[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _command_in(fix: str) -> str:
+    """The first `command` quoted in a fix hint, for a copy button."""
+    match = re.search(r"`([^`]+)`", fix or "")
+    return match.group(1) if match else ""
 
 
 def _which(name: str) -> Optional[str]:
@@ -76,10 +140,10 @@ def _check_bwrap() -> Check:
 def _check_userns(bwrap_ok: bool) -> Check:
     title = "User namespaces"
     if not bwrap_ok:
-        return Check("userns", title, FAIL, "not checked: bwrap is missing")
+        return Check("userns", title, BLOCKED, "waiting on Bubblewrap")
     reason = runner.unavailable_reason()
     if reason and reason.startswith("seccomp"):
-        return Check("userns", title, WARN, "not checked: the seccomp filter is unavailable")
+        return Check("userns", title, BLOCKED, "waiting on the seccomp filter")
     if reason and "user namespaces" in reason:
         return Check("userns", title, FAIL, reason,
                      "Enable unprivileged user namespaces (sysctl kernel.unprivileged_userns_clone=1).")
@@ -105,7 +169,7 @@ def _check_openat2() -> Check:
 def _check_smoke(ready: bool) -> Check:
     title = "Sandbox smoke run"
     if not ready:
-        return Check("smoke", title, FAIL, "not run: the sandbox prerequisites failed")
+        return Check("smoke", title, BLOCKED, "waiting on the checks above")
     with tempfile.TemporaryDirectory(prefix="mu-health-") as base:
         work = os.path.join(base, "work")
         os.makedirs(work)
@@ -158,7 +222,7 @@ def _check_egress(ready: bool) -> Check:
 
     title = "Network lockdown"
     if not ready:
-        return Check("egress", title, WARN, "not run: the sandbox or pasta is unavailable")
+        return Check("egress", title, BLOCKED, "waiting on the sandbox and pasta")
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("0.0.0.0", 0))
@@ -268,23 +332,27 @@ def _capabilities(checks: Dict[str, Check]) -> Dict[str, Capability]:
         for cid in ids:
             c = checks[cid]
             if c.status == FAIL:
-                return Capability(False, f"{c.title}: {c.detail}")
+                return Capability(False, f"{c.title}: {c.detail}", cause=cid)
         return Capability(True)
+
+    def off(cid: str) -> Capability:
+        c = checks[cid]
+        return Capability(False, f"{c.title}: {c.detail}", cause=cid)
 
     caps = {"file_tools": need("openat2", "scratch"), "bash": need("openat2", "bwrap", "userns", "seccomp", "smoke")}
     pasta = checks["pasta"]
     if not caps["bash"].available:
-        caps["network"] = Capability(False, caps["bash"].reason)
+        caps["network"] = caps["bash"]  # same root cause as the shell
     elif pasta.status != OK:
-        caps["network"] = Capability(False, f"{pasta.title}: {pasta.detail}")
+        caps["network"] = off("pasta")
     elif checks["egress"].status == FAIL:
         # A lockdown that doesn't hold turns network off rather than running open.
-        caps["network"] = Capability(False, f"{checks['egress'].title}: {checks['egress'].detail}")
+        caps["network"] = off("egress")
     else:
         caps["network"] = Capability(True)
     agent = checks["ssh_agent"]
     caps["ssh"] = caps["bash"] if not caps["bash"].available else (
-        Capability(True) if agent.status == OK else Capability(False, f"{agent.title}: {agent.detail}"))
+        Capability(True) if agent.status == OK else off("ssh_agent"))
     return caps
 
 

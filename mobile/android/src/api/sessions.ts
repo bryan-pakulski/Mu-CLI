@@ -128,6 +128,8 @@ export interface SessionSummary {
   thread_created_at?: number;
   /** The session this thread lists under ("" for a session of its own). */
   thread_parent?: string;
+  /** When the session was archived (unix seconds); archived sessions list under Archive. */
+  archived_at?: number | null;
 }
 
 export interface SessionListResponse {
@@ -277,6 +279,9 @@ export const sessionsApi = {
   detachActive: () => api.post<Record<string, unknown>>('/api/sessions/active/detach'),
   unload: (name: string) => api.post<Record<string, unknown>>(`/api/sessions/${encodeURIComponent(name)}/unload`),
   delete: (name: string) => api.delete<void>(`/api/sessions/${encodeURIComponent(name)}`),
+  /** Archive a session with its threads (or a thread alone); restore brings it back. */
+  archive: (name: string) => api.post<Record<string, unknown>>(`/api/sessions/${encodeURIComponent(name)}/archive`),
+  unarchive: (name: string) => api.post<Record<string, unknown>>(`/api/sessions/${encodeURIComponent(name)}/unarchive`),
   getContainer: (name: string) =>
     api.get<Record<string, unknown>>(`/api/sessions/${encodeURIComponent(name)}/container`),
   addContainerMount: (name: string, mount: ContainerMount) =>

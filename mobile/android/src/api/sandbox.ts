@@ -115,3 +115,46 @@ export const sandboxApi = {
   subscribe: (onSnapshot: (snap: SandboxHealth) => void): SSESubscription =>
     subscribeToKind('sandbox_health', data => onSnapshot(data as unknown as SandboxHealth)),
 };
+
+// Per-session access (GET/PUT /api/sessions/{name}/access; mu/sandbox/session_access.py).
+// Settings are the operator's only: the agent can ask for grants but never change these.
+export interface SessionAccessSettings {
+  network: boolean;
+  env: string[];
+  ro_paths: string[];
+  grant_minutes: number | null;
+  unconfined: boolean;
+}
+
+export interface HealthProblem {
+  id: string;
+  title: string;
+  detail: string;
+  fix: string;
+  command?: string | null;
+  affects: string[];
+}
+
+export interface SessionAccessView {
+  session: string;
+  folders: string[];
+  settings: SessionAccessSettings;
+  health: {
+    status: string;
+    headline: string;
+    problems: HealthProblem[];
+    capabilities: Record<string, SandboxCapability & { label?: string; cause?: string | null }>;
+  };
+  toolchains: string[];
+  optins: Record<string, WorkspaceOptIns>;
+  grants: SandboxGrant[];
+}
+
+export const accessApi = {
+  get: (session: string) => api.get<SessionAccessView>(`/api/sessions/${encodeURIComponent(session)}/access`),
+  save: (session: string, settings: Partial<SessionAccessSettings>) =>
+    api.put<SessionAccessView>(`/api/sessions/${encodeURIComponent(session)}/access`, settings),
+  /** Any plane changed this session's settings. */
+  subscribe: (onChange: (session: string) => void): SSESubscription =>
+    subscribeToKind('session_access', data => onChange(String(data.session ?? ''))),
+};

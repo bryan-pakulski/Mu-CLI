@@ -13,7 +13,9 @@ PROVIDER_KEY_NAMES = frozenset(
 
 # Read-only system view. Everything else under / is an empty tmpfs.
 SYSTEM_RO_PATHS = ("/usr", "/opt")
-SYSTEM_SYMLINKS = (("usr/bin", "/bin"), ("usr/bin", "/sbin"), ("usr/lib", "/lib"), ("usr/lib", "/lib64"))
+# Top-level system paths mirrored from the host (symlink or read-only bind; see runner).
+SYSTEM_SYMLINKS = (("usr/bin", "/bin"), ("usr/sbin", "/sbin"), ("usr/lib", "/lib"),
+                   ("usr/lib64", "/lib64"), ("usr/lib32", "/lib32"), ("usr/libx32", "/libx32"))
 ETC_RO_PATHS = (
     "/etc/resolv.conf", "/etc/hosts", "/etc/host.conf", "/etc/gai.conf", "/etc/nsswitch.conf",
     "/etc/passwd", "/etc/group", "/etc/localtime", "/etc/os-release",

@@ -1,8 +1,10 @@
 """``request_access``: file a request for an expiring access grant (mu/sandbox/grants.py).
 
 The tool only asks. The operator approves, narrows or denies on a Mu surface (web,
-Android, terminal). No tool can decide, so YOLO and container automation cannot
-approve a grant. The tool waits a short while for the decision and reports it.
+Android, terminal). When a person is at the session, the request opens the same
+approval prompt as a tool call, so it shows where they are looking; the Access panel
+can still decide it. No tool can decide, so YOLO and container automation cannot
+approve a grant. Without a prompt, the tool waits a short while and reports.
 """
 
 from __future__ import annotations
@@ -53,13 +55,54 @@ def _error(code: str, message: str) -> dict[str, Any]:
     server_policy="session_only",
     group="sandbox",
 )
+def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
+    """Put the request in front of the person, through the session's approval prompt.
+
+    Only surfaces with a person behind them (``asks_operator``) are asked; headless and
+    job runs never are, so their auto-approval can't reach a grant. The answer is the
+    person's decision. If the grant was decided elsewhere meanwhile, that decision stands.
+    """
+    ui = getattr(context, "ui", None)
+    if not getattr(ui, "asks_operator", False):
+        return grant
+    minutes = max(1, grant.seconds // 60) if getattr(grant, "seconds", 0) else None
+    shown = {"kind": grant.kind, "target": grant.target or "", "mode": grant.mode,
+             "minutes": minutes, "reason": grant.reason}
+    decision = ui.request_tool_approval(
+        tool_name="request_access",
+        tool_args={k: v for k, v in shown.items() if v not in (None, "")},
+        approval_policy="always_human",
+        prompt_text=f"Grant {grant.mode} access to {grant.target or grant.kind}?",
+        choices=["y", "n"],
+        default="n",
+    )
+    if isinstance(decision, dict):
+        approved, answered = bool(decision.get("approved")), not decision.get("cancelled")
+    elif isinstance(decision, (tuple, list)) and decision:
+        approved, answered = decision[0] in ("y", "a"), decision[0] in ("y", "a", "n", "e")
+    else:
+        approved, answered = False, False
+    actor = "operator:prompt"
+    try:
+        if approved:
+            return grants.STORE.approve(grant.id, actor=actor)
+        if answered:
+            return grants.STORE.deny(grant.id, actor=actor)
+    except grants.GrantError:
+        pass  # decided (or ended) elsewhere first: report that outcome
+    return grants.STORE.get(grant.id) or grant
+
+
 def request_access(args, context):
     session_type = normalize_session_type(session_type_from_context(context))
     if session_type not in ("chat", "workspace"):
         return _error("not_applicable", f"{session_type} sessions are not sandboxed; no grant is needed")
     folder_context = getattr(context, "folder_context", None)
     scope = grants.scope_of(folder_context)
-    minutes = args.get("duration_minutes")
+    from mu.sandbox import session_access
+
+    # No length asked for: the operator's default for this session (Access panel).
+    minutes = args.get("duration_minutes") or session_access.get(scope or "").grant_minutes
     try:
         grant = grants.STORE.request(
             scope,
@@ -71,8 +114,10 @@ def request_access(args, context):
         )
     except (grants.GrantError, ValueError) as exc:
         return _error("grant_refused", str(exc))
-    wait = max(0, min(MAX_WAIT_SECONDS, int(args.get("wait_seconds", DEFAULT_WAIT_SECONDS) or 0)))
-    grant = grants.STORE.wait(grant.id, wait)
+    grant = _ask_operator(context, grant)
+    if grant.status == grants.PENDING:
+        wait = max(0, min(MAX_WAIT_SECONDS, int(args.get("wait_seconds", DEFAULT_WAIT_SECONDS) or 0)))
+        grant = grants.STORE.wait(grant.id, wait)
     messages = {
         grants.ACTIVE: f"Granted until expiry in {grant.remaining() // 60} min; it applies to your next command.",
         grants.DENIED: "The operator denied this request.",

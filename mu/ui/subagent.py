@@ -92,6 +92,11 @@ class SubagentUI:
 
     # -------------------------------------------------------------- helpers
 
+    @property
+    def asks_operator(self) -> bool:
+        """A subagent asks for access through the person at its root UI, if there is one."""
+        return bool(getattr(self._root(), "asks_operator", False))
+
     def _root(self) -> Optional[Any]:
         """Walk up nested SubagentUI wrappers to the real UI."""
         cur = self._parent

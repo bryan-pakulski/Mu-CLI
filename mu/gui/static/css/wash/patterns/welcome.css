@@ -298,6 +298,14 @@
 .welcome-session-row:hover {
     background:var(--w-glass-fill-subtle);
 }
+/* Threads sit beneath their session, indented like the sidebar. */
+.welcome-session-row--thread {
+    padding-block:var(--wash-space-2);
+    padding-left:calc(var(--wash-space-3) + var(--wash-space-7));
+}
+.welcome-session-row--thread .welcome-session-copy strong {
+    font-weight:var(--wash-type-body-weight);
+}
 .session-kind {
     /* Holds the session avatar (components/avatar.css). */
     display:inline-flex;

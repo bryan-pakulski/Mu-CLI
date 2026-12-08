@@ -48,7 +48,7 @@ export function parseArgs(args: unknown): unknown {
 }
 
 const PRIMARY_KEYS = ['path', 'file_path', 'filepath', 'filename', 'file', 'paths', 'files', 'command', 'cmd',
-  'query', 'pattern', 'search', 'url', 'urls', 'task', 'goal', 'name', 'key', 'title', 'text'];
+  'query', 'pattern', 'search', 'url', 'urls', 'task', 'goal', 'name', 'key', 'title', 'text', 'target'];
 const SEARCH_KEYS = ['query', 'pattern', 'search', 'regex', 'text'];
 
 /** The primary argument (path, command, "query") shown on the collapsed row. */

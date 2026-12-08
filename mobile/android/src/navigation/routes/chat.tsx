@@ -29,6 +29,7 @@ import { SecurityScreen } from '../../screens/SecurityScreen';
 import { LoopScreen } from '../../screens/LoopScreen';
 import { DebugScreen } from '../../screens/DebugScreen';
 import { ThreadsScreen } from '../../screens/ThreadsScreen';
+import { AccessScreen } from '../../screens/AccessScreen';
 import { ArtifactsScreen } from '../../screens/ArtifactsScreen';
 import { ChoiceRow } from '../../ui/Form';
 import { Stage } from '../../ui/Glass';
@@ -45,6 +46,7 @@ export type ChatParams = {
   Loop: undefined;
   Debug: undefined;
   Threads: undefined;
+  Access: undefined;
   SystemPrompts: undefined;
   Memory: undefined;
   CodeWorkspace: undefined;
@@ -94,6 +96,7 @@ function ChatTab({ route }: { route?: { params?: ChatTabParams } }) {
   const menu = [
     ...(activeSessionName ? [
       { key: 'settings', label: 'Session settings', icon: 'sliders-horizontal' as const, onPress: openSettings },
+      { key: 'access', label: 'Access', icon: 'lock' as const, onPress: () => navigateTo('Access') },
       { key: 'artifacts', label: artifactsVisible ? 'Hide session files strip' : 'Show session files strip', icon: (artifactsVisible ? 'eye-off' : 'eye') as 'eye', onPress: () => setArtifactsVisible(v => !v) },
     ] : []),
     { key: 'runs', label: 'Runs and traces', icon: 'activity' as const, onPress: () => navigateTo('Insights') },
@@ -150,6 +153,7 @@ export const chatScreens: ScreenSpec[] = [
   { name: 'Loop', component: LoopScreen, options: { title: 'Loop', headerShown: false } },
   { name: 'Debug', component: DebugScreen, options: { title: 'Debug', headerShown: false } },
   { name: 'Threads', component: ThreadsScreen, options: { title: 'Agent conversations', headerShown: false } },
+  { name: 'Access', component: AccessScreen, options: { title: 'Access', headerShown: false } },
   { name: 'SystemPrompts', component: SystemPromptsScreen, options: { title: 'System prompts', headerShown: false } },
   { name: 'Memory', component: MemoryScreen, options: { title: 'Context', headerShown: false } },
   { name: 'CodeWorkspace', component: WorkspaceScreen, options: { title: 'Workspace', headerShown: false } },

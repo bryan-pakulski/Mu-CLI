@@ -73,7 +73,7 @@ function parseArgs(args: unknown): Record<string, unknown> | null {
   return typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : { value: args };
 }
 
-const PRIMARY_KEYS = ['path', 'file_path', 'filename', 'file', 'command', 'cmd', 'query', 'pattern', 'url', 'name', 'task', 'prompt', 'value'];
+const PRIMARY_KEYS = ['path', 'file_path', 'filename', 'file', 'command', 'cmd', 'query', 'pattern', 'url', 'name', 'task', 'prompt', 'value', 'target'];
 
 /** The primary argument (path, command, query) shown in the collapsed row. */
 export function primaryArg(args: unknown): string {

@@ -34,3 +34,6 @@ _sessions.router.include_router(_session_history.router)
 # include_router is called with no prefix and a "" path route.
 from .session_visibility import list_user_sessions  # noqa: E402,F401
 _sessions.router.add_api_route("", list_user_sessions, methods=["GET"], name="list_user_sessions")
+from .session_visibility import archive_session, unarchive_session  # noqa: E402,F401
+_sessions.router.add_api_route("/{name}/archive", archive_session, methods=["POST"], name="archive_session")
+_sessions.router.add_api_route("/{name}/unarchive", unarchive_session, methods=["POST"], name="unarchive_session")

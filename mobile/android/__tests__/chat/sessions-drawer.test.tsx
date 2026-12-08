@@ -241,6 +241,20 @@ it('puts a family in the loaded group when only a thread is loaded', () => {
 });
 
 
+it('moves archived sessions to an Archive group, keeping their threads beneath them', () => {
+  const s = (name: string, extra = {}) => ({ name, is_current: false, is_loaded: false, is_busy: false, modified_at: '', modified_unix: 0, ...extra });
+  const groups = groupFamilies(nestSessions([
+    s('old', { archived_at: 100 }), s('old-t', { thread_parent: 'old', archived_at: 100 }),
+    s('live', { is_loaded: true }), s('live-done', { thread_parent: 'live', archived_at: 200 }), s('live-open', { thread_parent: 'live' }),
+  ] as never));
+  expect(groups.map(group => group.label)).toEqual(['Loaded', 'Archive']);
+  expect(groups[0].families.map(f => [f.session.name, f.threads.map(t => t.name)])).toEqual([['live', ['live-open']]]);
+  // Most recently archived first.
+  expect(groups[1].families.map(f => [f.session.name, f.threads.map(t => t.name)])).toEqual([['live', ['live-done']], ['old', ['old-t']]]);
+  // A thread archived on its own lists under its session's name; the session itself stays active.
+  expect(groups[1].families.map(f => !!f.archiveHolder)).toEqual([true, false]);
+});
+
 it('shows how long ago each session and thread was active', async () => {
   const now = Date.now() / 1000;
   sessions.list.mockResolvedValue({ current: 'main', active: true, loaded: ['main'], busy: [], sessions: [

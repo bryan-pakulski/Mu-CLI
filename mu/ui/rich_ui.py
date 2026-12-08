@@ -31,6 +31,9 @@ from utils.runtime_metrics import build_live_status_line, collect_runtime_metric
 
 
 class RichUI:
+    # A person at the terminal answers prompts, so access requests ask here.
+    asks_operator = True
+
     def __init__(self):
         self.console = get_console()
         self.input_handler = InputHandler()

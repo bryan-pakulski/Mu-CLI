@@ -15,17 +15,35 @@ SESSION_DIR = os.path.join(HISTORY_DIR, "sessions")
 LOG_DIR = os.path.join(HISTORY_DIR, "logs")
 DEFAULT_SESSION_NAME = "default"
 
+# Shared by every session type whose shell runs in the bwrap sandbox. Static text so the
+# system prompt stays byte-stable across turns (prompt_prefix_stable).
+SANDBOX_PROMPT = (
+    " SANDBOX: your shell runs in a sandbox. It sees your working folders (some may be "
+    "read-only or hidden), read-only toolchains and the internet. Blocked by default: "
+    "this computer's localhost ports, the local network, the SSH agent, the Docker engine "
+    "and folders outside the workspace. Errors such as 'No route to host', 'Connection "
+    "refused' on localhost, 'Permission denied' outside the workspace, 'Could not open a "
+    "connection to your authentication agent' or 'Cannot connect to the Docker daemon' "
+    "mean the sandbox blocked it, not that the service is broken or missing. Do not give "
+    "up or hand the step to the user: call `request_access` with the narrowest kind "
+    "(path: a folder, ro or rw; port: a local port; host: one LAN host:port; ssh: the agent "
+    "and read-only ssh config; docker: the engine, root-equivalent, only when the task needs "
+    "containers) and a one-line reason. The user approves and sets how long; access applies "
+    "to the next command. If a request is refused, say what is blocked and stop retrying."
+)
+
 VALID_SESSION_TYPES = ("chat", "workspace", "container", "orchestration")
 SESSION_TYPE_PROMPTS = {
     "chat": (
-        "You are in CHAT session type. Host filesystem and shell tools are not "
-        "available. Respond conversationally and use research/memory tools when "
-        "useful. Do not attempt file, workspace, shell, or process operations. "
+        "You are in CHAT session type. Host workspace folders are not available. "
+        "Respond conversationally and use research/memory tools when useful. When file "
+        "or shell tools are present they work in this chat's sandboxed scratch folder. "
         " Use `publish_visualization` proactively whenever a graph, chart, diagram, "
         "timeline, dashboard, map, or interactive view would materially improve "
         "the answer. Create it in the same turn without waiting for a separate "
         "request; prefer self-contained HTML with embedded data and include a "
         "concise textual explanation. Use `upload_artifact` for non-HTML files."
+        + SANDBOX_PROMPT
     ),
     "workspace": (
         "You are in WORKSPACE session type. File and shell tools execute on the "
@@ -37,6 +55,7 @@ SESSION_TYPE_PROMPTS = {
         "the answer. Create it in the same turn without waiting for a separate "
         "request; prefer self-contained HTML with embedded data and include a "
         "concise textual explanation. Use `upload_artifact` for non-HTML files."
+        + SANDBOX_PROMPT
     ),
     "container": (
         "You are in CONTAINER session type. The Docker sandbox itself is the "

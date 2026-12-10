@@ -3708,7 +3708,8 @@ ${problem.text}`, "error", 16000);
                         ${type === "workspace" ? sw("unconfined", s.unconfined, "Unconfined shell", "No sandbox at all. Only for working on Mu itself.") : ""}
                     </details>
                     </form>`;
-                body.querySelector("[data-check-again]").onclick = async () => { await this.checkAgain(); render(await this.loadAccess(name)); };
+                const again = body.querySelector("[data-check-again]");
+                if (again) again.onclick = async () => { await this.checkAgain(); render(await this.loadAccess(name)); };
                 body.querySelectorAll("[data-revoke]").forEach(b => b.onclick = async () => { await this.decide(b.dataset.revoke, "revoke"); render(await this.loadAccess(name)); });
                 body.querySelectorAll("[data-review]").forEach(b => b.onclick = ev => this.review(view.grants.find(g => g.id === b.dataset.review), ev));
                 const form = body.querySelector("[data-access-form]");

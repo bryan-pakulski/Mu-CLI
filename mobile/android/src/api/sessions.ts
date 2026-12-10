@@ -120,6 +120,8 @@ export interface SessionSummary {
   awaiting_input?: boolean;
   modified_at: string;
   modified_unix: number;
+  /** Last message from the person or the agent; absent from older servers. */
+  last_active_unix?: number;
   session_type?: SessionType;
   container_name?: string | null;
   thread_id?: string;

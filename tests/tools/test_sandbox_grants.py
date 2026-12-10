@@ -2,6 +2,7 @@
 
 import os
 import socket
+import threading
 import time
 from types import SimpleNamespace
 
@@ -69,15 +70,13 @@ def test_path_grant_applies_to_the_next_command_and_respects_read_only(ws):
     assert not (outside / "new.txt").exists() and not (outside / "new2.txt").exists()
 
 
-def test_operator_can_narrow_but_never_widen(ws):
+def test_operator_can_narrow_the_scope_but_never_widen_it(ws):
     fc, _, outside, _ = ws
     (outside / "sub").mkdir()
     asked = _ask(fc, kind="path", target=str(outside), mode="rw", duration_minutes=30, reason="tidy")
     gid = asked["data"]["id"]
     with pytest.raises(grants.GrantError):
-        grants.STORE.approve(gid, actor=OPERATOR, seconds=3600)
-    with pytest.raises(grants.GrantError):
-        grants.STORE.approve(gid, actor=OPERATOR, target=str(outside.parent))
+        grants.STORE.approve(gid, actor=OPERATOR, mode="rw", target=str(outside.parent))
     grant = grants.STORE.approve(gid, actor=OPERATOR, mode="ro", seconds=600, target=str(outside / "sub"))
     assert (grant.mode, grant.seconds, grant.target) == ("ro", 600, str(outside / "sub"))
 
@@ -223,3 +222,110 @@ def test_orchestration_endpoint_port_cannot_be_requested(tmp_path, monkeypatch):
     with pytest.raises(grants.GrantError, match="orchestration"):
         grants.STORE.request("sess-a", "port", "40999", reason="debug nodes")
     assert grants.STORE.request("sess-a", "port", "30312", reason="now free").status == "pending"
+
+
+def _lan_ip():
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("192.0.2.1", 9))  # no packet is sent; this picks the LAN-facing address
+        return probe.getsockname()[0]
+    finally:
+        probe.close()
+
+
+@pytest.fixture()
+def lan_server(monkeypatch):
+    """A TCP server on this machine's LAN address, named ``lan-git.test`` for the relay."""
+    lan = _lan_ip()
+    server = socket.create_server((lan, 0))
+    port = server.getsockname()[1]
+
+    def serve():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            conn.sendall(b"HELLO-LAN\n")
+            conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    real = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        lambda host, *a, **k: real(lan if host == "lan-git.test" else host, *a, **k))
+    yield port
+    server.close()
+
+
+def test_host_grant_opens_one_lan_host_by_name_until_it_ends(ws, lan_server):
+    fc, work, _, _ = ws
+    probe = f"exec 3<>/dev/tcp/lan-git.test/{lan_server} && head -1 <&3 || echo BLOCKED"
+    assert "HELLO-LAN" not in bash_command(probe, fc, cwd=str(work))
+
+    asked = _ask(fc, kind="host", target=f"lan-git.test:{lan_server}", reason="push to the LAN git server")
+    assert asked["ok"] and asked["data"]["status"] == grants.PENDING
+    assert "HELLO-LAN" not in bash_command(probe, fc, cwd=str(work))  # asking opens nothing
+
+    grants.STORE.approve(asked["data"]["id"], actor=OPERATOR)
+    assert "HELLO-LAN" in bash_command(probe, fc, cwd=str(work))
+
+    grants.STORE.revoke(asked["data"]["id"], actor=OPERATOR)
+    assert "HELLO-LAN" not in bash_command(probe, fc, cwd=str(work))
+
+
+def test_host_grant_refuses_this_computer_and_bad_targets(ws):
+    for target in ("localhost:22", "127.0.0.1:22", "git.example.com", "git.example.com:99999"):
+        with pytest.raises(grants.GrantError):
+            grants.STORE.request("sess-a", "host", target, reason="no")
+
+
+def test_the_approval_card_sets_how_long_the_grant_lasts(ws):
+    fc, _, outside, _ = ws
+    shown = {}
+
+    class _Person:
+        asks_operator = True
+
+        def request_tool_approval(self, **kwargs):
+            shown.update(kwargs)
+            return {"approved": True, "remember": False, "minutes": 42}
+
+    context = SimpleNamespace(folder_context=fc, variables={"session_type": "workspace"}, session=None, ui=_Person())
+    out = request_access({"kind": "path", "target": str(outside), "reason": "read the report",
+                          "duration_minutes": 5, "wait_seconds": 0}, context)
+    assert out["data"]["status"] == grants.ACTIVE
+    assert shown["grant_minutes"]["value"] == 5  # the card opens on the requested length
+    assert out["data"]["seconds"] == 42 * 60  # the person's edit is what applies
+
+
+DOCKER_PROBE = "docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 && echo ENGINE-OK || echo NO-ENGINE"
+
+
+def test_docker_grant_shares_the_engine_only_while_it_is_active(ws):
+    fc, work, _, _ = ws
+    assert "ENGINE-OK" not in bash_command(DOCKER_PROBE, fc, cwd=str(work))
+
+    asked = _ask(fc, kind="docker", reason="build and run the test image")
+    assert asked["ok"] and asked["data"]["status"] == grants.PENDING
+    assert "ENGINE-OK" not in bash_command(DOCKER_PROBE, fc, cwd=str(work))  # asking opens nothing
+
+    grants.STORE.approve(asked["data"]["id"], actor=OPERATOR)
+    assert "ENGINE-OK" in bash_command(DOCKER_PROBE, fc, cwd=str(work))
+
+    grants.STORE.revoke(asked["data"]["id"], actor=OPERATOR)
+    assert "ENGINE-OK" not in bash_command(DOCKER_PROBE, fc, cwd=str(work))
+
+
+def test_docker_switch_off_refuses_requests_and_drops_active_grants(ws):
+    from mu.sandbox import session_access
+
+    fc, work, _, _ = ws
+    asked = _ask(fc, kind="docker", reason="run a container")
+    grants.STORE.approve(asked["data"]["id"], actor=OPERATOR)
+    assert "ENGINE-OK" in bash_command(DOCKER_PROBE, fc, cwd=str(work))
+
+    scope = grants.scope_of(fc)
+    session_access.set_for(scope, session_access.SessionAccess(docker=False), actor=OPERATOR)
+    assert "ENGINE-OK" not in bash_command(DOCKER_PROBE, fc, cwd=str(work))
+    refused = _ask(fc, kind="docker", reason="again")
+    assert not refused["ok"] and refused["error_code"] == "grant_refused"

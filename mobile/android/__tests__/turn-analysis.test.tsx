@@ -51,3 +51,10 @@ it('lays out a bar per turn once measured', () => {
   fireEvent(view.getByTestId('turns-chart'), 'layout', { nativeEvent: { layout: { width: 300, height: 200 } } });
   expect(view.getByTestId('turn-detail')).toBeTruthy();
 });
+
+it('tokens in and out get their own panels and show in the turn details', () => {
+  const view = wrap(<TurnAnalysisCard data={data} />);
+  fireEvent(view.getByTestId('turns-chart'), 'layout', { nativeEvent: { layout: { width: 300, height: 200 } } });
+  for (const id of ['context', 'cost', 'input', 'output']) expect(view.getByTestId(`turns-panel-${id}`)).toBeTruthy();
+  expect(describeTurn(data.turns[2])).toContain('1.0k in · 100 out');
+});

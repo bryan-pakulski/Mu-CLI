@@ -208,3 +208,7 @@
     box-shadow: none;
 }
 .w-approval .w-btn-row .w-btn[data-variant="secondary"]:hover { background: color-mix(in srgb, var(--wash-surface) 50%, transparent); }
+
+/* An access grant's length: one small number field beside the actions. */
+.w-approval__minutes { display: inline-flex; align-items: center; gap: var(--wash-space-2); color: var(--wash-ink-2); }
+.w-approval__minutes .w-input { width: 5.5em; }

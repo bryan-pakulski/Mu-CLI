@@ -44,8 +44,10 @@ def require_local(request: Request) -> None:
 
 @router.get("/api/csrf")
 def csrf_token(request: Request):
-    """A CSRF token for this machine's non-page clients (the CLI's ``mucli gui pair``)."""
-    require_local(request)
+    """A CSRF token for this page or client. The device gate has already admitted the caller
+    (this computer or a paired device); the token only proves a request came from a page that
+    could read it, which a cross-site page can't. Operator-only routes still check the caller."""
+    csrf.check_host(request)
     return {"token": csrf.issue(), "header": csrf.HEADER}
 
 

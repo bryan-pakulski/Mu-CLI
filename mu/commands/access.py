@@ -7,6 +7,8 @@ terminal operator; tools can never change them.
     /access                         show reach, settings, grants and health
     /access check                   re-run the health checks
     /access network on|off          keep this session's shell offline (off)
+    /access docker on|off           allow this session to ask for a Docker grant
+    /access limits on|off           CPU-time and file-size limits (off for long builds)
     /access unconfined on|off       run this workspace session's shell without the sandbox
     /access grant-minutes N         default length of access grants this session asks for
 """
@@ -22,7 +24,7 @@ from mu.ui.theme import glyphs
 from . import CommandResult, command
 from .sandbox import _emit
 
-USAGE = ("usage: /access [check | network on|off | unconfined on|off | grant-minutes N]")
+USAGE = ("usage: /access [check | network on|off | docker on|off | limits on|off | unconfined on|off | grant-minutes N]")
 ACTOR = "operator:terminal"
 
 
@@ -44,6 +46,8 @@ def render_lines(name: str, access: session_access.SessionAccess, snap: health.S
         note = "" if cap.available else f" — {esc(cap.reason)}"
         lines.append(f"  {state} {esc(label)}{note}")
     lines.append(f"  network for this session: {'on' if access.network else 'off'}")
+    lines.append(f"  docker grants: {'allowed' if access.docker else 'off'}")
+    lines.append(f"  resource limits: {'on' if access.limits else 'off'}")
     lines.append(f"  default grant length: {access.grant_minutes} min")
     if access.env or access.ro_paths:
         lines.append(f"  extra env: {esc(', '.join(access.env) or 'none')}")
@@ -61,7 +65,7 @@ def _toggle(value: str) -> bool:
     return value == "on"
 
 
-@command("/access", help="This session's sandbox access: /access [check | network on|off | unconfined on|off | grant-minutes N]")
+@command("/access", help="This session's sandbox access: /access [check | network on|off | docker on|off | limits on|off | unconfined on|off | grant-minutes N]")
 def access_cmd(session: Any, args: str, *, allow_prompt: bool = True) -> CommandResult:
     name = _session_name(session)
     parts = args.split()
@@ -71,7 +75,7 @@ def access_cmd(session: Any, args: str, *, allow_prompt: bool = True) -> Command
     elif parts:
         if not name:
             return CommandResult(ok=False, message="no active session")
-        if len(parts) != 2 or parts[0] not in ("network", "unconfined", "grant-minutes"):
+        if len(parts) != 2 or parts[0] not in ("network", "docker", "limits", "unconfined", "grant-minutes"):
             _emit(session, [esc(USAGE)], allow_prompt)
             return CommandResult(ok=False, message=USAGE)
         current = session_access.get(name).to_dict()

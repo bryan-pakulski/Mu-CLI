@@ -2112,7 +2112,9 @@ document.addEventListener("alpine:init", () => {
             if (days < 365) return `${Math.floor(days / 30)}mo ago`;
             return `${Math.floor(days / 365)}y ago`;
         },
-        when(s) { return this.relativeTime(s && s.modified_unix); },
+        // Last message from the person or the agent (older servers only send the file time).
+        activeAt(s) { return s ? (s.last_active_unix || s.modified_unix || 0) : 0; },
+        when(s) { return this.relativeTime(this.activeAt(s)); },
         // Sessions with their threads: a thread lists beneath its group's
         // root session (the server's thread_parent), never as a session.
         get tree() {
@@ -3581,7 +3583,7 @@ ${problem.text}`, "error", 16000);
             this.grants = ["pending", "active"].includes(grant.status) ? [...rest, grant] : rest;
         },
         describe(g) {
-            const what = g.kind === "ssh" ? "SSH agent, config read-only" : g.kind === "port" ? `port ${g.target}` : g.target;
+            const what = g.kind === "ssh" ? "SSH agent, config read-only" : g.kind === "docker" ? "Docker engine" : g.kind === "port" ? `port ${g.target}` : g.target;
             return `${what} · ${g.kind === "path" ? (g.mode === "rw" ? "read-write" : "read-only") : g.kind}`;
         },
         remaining(g) {
@@ -3652,6 +3654,12 @@ ${problem.text}`, "error", 16000);
             const type = Alpine.store("mode").sessionType || "workspace";
             const a = await this.loadAccess(name);
             if (!a) { window.WashToast?.show("Could not load this session's access", "danger"); return; }
+            // GPUs and accelerators on this machine (any vendor), offered by PCI address.
+            let devices = [];
+            try {
+                const r = await fetch("/api/sandbox/optins/choices", { credentials: "same-origin" });
+                if (r.ok) devices = (await r.json()).devices || [];
+            } catch { /* no device list: the panel still works without it */ }
             const body = document.createElement("div");
             body.className = "w-access";
             const render = view => {
@@ -3659,23 +3667,15 @@ ${problem.text}`, "error", 16000);
                 const caps = view.health.capabilities || {};
                 const s = view.settings;
                 const on = k => caps[k] && caps[k].available;
-                const row = (title, sub, status) => `<li class="w-row"><span class="w-row__main"><span class="w-row__title">${esc(title)}</span>${sub ? `<span class="w-row__sub">${esc(sub)}</span>` : ""}</span>${status ? `<span class="w-state" data-status="${status}">${esc(status === "done" ? "On" : status === "failed" ? "Off" : "")}</span>` : ""}</li>`;
-                const reach = [];
-                if (type === "workspace" && s.unconfined) {
-                    reach.push(row("Shell runs unconfined", "No sandbox: this session's commands see the whole computer, as your user. File tools still stay in the attached folders.", "waiting"));
-                } else {
-                    for (const f of view.folders || []) reach.push(row(f, "Read-write · attached folder", "done"));
-                    if (type === "chat") reach.push(row("Session scratch folder", "Read-write · deleted with the session", on("file_tools") ? "done" : "failed"));
-                    if (view.toolchains.length) reach.push(row("Toolchains", "Read-only · " + view.toolchains.join(", "), "done"));
-                    for (const [folder, o] of Object.entries(view.optins || {})) {
-                        if (!(view.folders || []).includes(folder)) continue;
-                        reach.push(row("Workspace opt-ins", `env: ${o.env.join(", ") || "none"} · read-only: ${o.ro_paths.join(", ") || "none"}`, "done"));
-                    }
-                    if (s.ro_paths.length || s.env.length) reach.push(row("This session only", `env: ${s.env.join(", ") || "none"} · read-only: ${s.ro_paths.join(", ") || "none"}`, "done"));
-                    reach.push(row("Shell", on("bash") ? "Sandboxed bash" : (caps.bash && caps.bash.reason) || "Off", on("bash") ? "done" : "failed"));
-                    reach.push(row("Internet", !s.network ? "Turned off for this session" : on("network") ? "Internet only; your computer and local network are blocked" : (caps.network && caps.network.reason) || "Off", s.network && on("network") ? "done" : "failed"));
-                    reach.push(row("SSH", "Only through an access grant you approve", on("ssh") ? "" : "failed"));
-                }
+                const sw = (name, checked, title, sub, extra = "") => `<label class="w-switch w-access__switch"><span class="w-switch__label"><span class="w-row__title">${esc(title)}</span>${sub ? `<span class="w-row__sub">${esc(sub)}</span>` : ""}</span><input class="w-switch__input" type="checkbox" role="switch" name="${name}"${checked ? " checked" : ""}${extra}></label>`;
+                const unavailable = k => (on(k) ? "" : ` · ${(caps[k] && caps[k].reason) || "not available on this computer"}`);
+                const unconfined = type === "workspace" && s.unconfined;
+                const folderRows = (view.folders || []).map(f => {
+                    const mode = (s.folders || {})[f] || "rw";
+                    const opt = (v, label) => `<option value="${v}"${mode === v ? " selected" : ""}>${label}</option>`;
+                    return `<label class="w-row w-access__folder"><span class="w-row__main"><span class="w-row__title">${esc(f.split("/").pop() || f)}</span><span class="w-row__sub">${esc(f)}</span></span><select class="w-input" data-size="sm" name="folder" data-path="${esc(f)}" aria-label="Access to ${esc(f)}">${opt("rw", "Read-write")}${opt("ro", "Read-only")}${opt("off", "Off")}</select></label>`;
+                });
+                if (type === "chat") folderRows.push(`<li class="w-row"><span class="w-row__main"><span class="w-row__title">Scratch folder</span><span class="w-row__sub">Read-write · deleted with the session</span></span></li>`);
                 const pending = view.grants.filter(g => g.status === "pending");
                 const active = view.grants.filter(g => g.status === "active");
                 const grantRows = [
@@ -3683,51 +3683,53 @@ ${problem.text}`, "error", 16000);
                     ...active.map(g => `<li class="w-row" data-status="active"><span class="w-row__main"><span class="w-row__title">${esc(this.describe(g))}</span><span class="w-row__sub">${esc(this.remaining(g))} left</span></span><button type="button" class="w-btn" data-size="sm" data-variant="ghost" data-revoke="${esc(g.id)}">Revoke</button></li>`),
                 ];
                 const problems = (view.health.problems || []).map(p => `<li class="w-row"><span class="w-row__main"><span class="w-row__title">${esc(p.title)}${p.affects.length ? ` · turns off ${esc(p.affects.join(", "))}` : ""}</span><span class="w-row__sub">${esc(p.fix || p.detail)}</span>${p.command ? `<code class="w-access__cmd">${esc(p.command)}</code>` : ""}</span></li>`);
+                const group = (title, inner) => `<section class="w-access__block" aria-label="${esc(title)}"><h3 class="w-access__title">${esc(title)}</h3>${inner}</section>`;
                 body.innerHTML = `
                     <section class="w-access__block" aria-label="Health">
                         <p class="w-access__headline" data-status="${esc(view.health.status)}">${esc(view.health.headline)}</p>
-                        ${problems.length ? `<ul class="w-rows">${problems.join("")}</ul>` : ""}
-                        <div class="w-btn-row"><button type="button" class="w-btn" data-variant="secondary" data-check-again>Check again</button></div>
+                        ${problems.length ? `<ul class="w-rows">${problems.join("")}</ul><div class="w-btn-row"><button type="button" class="w-btn" data-variant="secondary" data-check-again>Check again</button></div>` : ""}
                     </section>
-                    <section class="w-access__block" aria-label="What this session can reach">
-                        <h3 class="w-access__title">What this session can reach</h3>
-                        <ul class="w-rows">${reach.join("")}</ul>
-                    </section>
-                    <section class="w-access__block" aria-label="Access grants">
-                        <h3 class="w-access__title">Access grants</h3>
-                        ${grantRows.length ? `<ul class="w-rows">${grantRows.join("")}</ul>` : `<p class="w-access__empty">None. The agent asks with request_access; you approve each one here.</p>`}
-                    </section>
-                    <section class="w-access__block" aria-label="Settings for this session">
-                        <h3 class="w-access__title">Settings for this session</h3>
-                        <form class="w-form" data-access-form>
-                            <label class="w-field w-field--check"><input type="checkbox" name="network"${s.network ? " checked" : ""}> <span class="w-field__label">Internet access</span></label>
-                            <label class="w-field"><span class="w-field__label">Environment variables (names)</span><input class="w-input" name="env" value="${esc(s.env.join(", "))}" placeholder="KUBECONFIG"></label>
-                            <label class="w-field"><span class="w-field__label">Extra read-only folders (one per line)</span><textarea class="w-input" name="ro_paths" rows="2">${esc(s.ro_paths.join("\n"))}</textarea></label>
-                            <label class="w-field"><span class="w-field__label">Default grant length (minutes)</span><input class="w-input" type="number" min="1" max="480" name="grant_minutes" value="${esc(s.grant_minutes)}"></label>
-                            ${type === "workspace" ? `<label class="w-field w-field--check"><input type="checkbox" name="unconfined"${s.unconfined ? " checked" : ""}> <span class="w-field__label">Run this session's shell unconfined (for working on Mu itself)</span></label>` : ""}
-                            <div class="w-btn-row"><button type="submit" class="w-btn" data-variant="primary">Save</button></div>
-                        </form>
-                    </section>`;
+                    ${grantRows.length ? group("Access grants", `<ul class="w-rows">${grantRows.join("")}</ul>`) : ""}
+                    <form data-access-form>
+                    ${unconfined ? `<p class="w-access__headline" data-status="warning">Shell runs unconfined: commands see your whole computer. File tools still stay in the folders below.</p>` : ""}
+                    ${folderRows.length ? group("Folders", `<div class="w-rows">${folderRows.join("")}</div>`) : ""}
+                    ${view.toolchains.length ? group("Toolchains", sw("toolchains", s.toolchains, "Toolchains", "Read-only · " + view.toolchains.join(", "))) : ""}
+                    ${group("Capabilities",
+                        sw("bash", s.bash, "Shell", "Sandboxed bash" + unavailable("bash"))
+                        + sw("network", s.network, "Internet", "Internet only; your computer and local network stay blocked" + unavailable("network"))
+                        + sw("ssh", s.ssh, "SSH", "Only through an access grant you approve" + unavailable("ssh"))
+                        + sw("docker", s.docker, "Docker", "Only through an access grant you approve; full control of the host's containers" + unavailable("docker"))
+                        + sw("limits", s.limits, "Resource limits", "CPU time and file size capped. Off for long builds or training."))}
+                    ${devices.length ? group("GPUs and accelerators", devices.map(d => sw("pci", (s.pci_devices || []).includes(d.address), d.name, d.address + (d.driver ? ` · ${d.driver}` : "") + (d.usable ? "" : " · not usable on this computer"), ` value="${esc(d.address)}"${d.usable ? "" : " disabled"}`)).join("")) : ""}
+                    <details class="w-access__more"><summary class="w-access__title">More</summary>
+                        <label class="w-field"><span class="w-field__label">Environment variables (names)</span><input class="w-input" name="env" value="${esc(s.env.join(", "))}" placeholder="KUBECONFIG"></label>
+                        <label class="w-field"><span class="w-field__label">Extra read-only folders (one per line)</span><textarea class="w-input" name="ro_paths" rows="2">${esc(s.ro_paths.join("\n"))}</textarea></label>
+                        <label class="w-field"><span class="w-field__label">Default grant length (minutes)</span><input class="w-input" type="number" min="1" max="480" name="grant_minutes" value="${esc(s.grant_minutes)}"></label>
+                        ${type === "workspace" ? sw("unconfined", s.unconfined, "Unconfined shell", "No sandbox at all. Only for working on Mu itself.") : ""}
+                    </details>
+                    </form>`;
                 body.querySelector("[data-check-again]").onclick = async () => { await this.checkAgain(); render(await this.loadAccess(name)); };
                 body.querySelectorAll("[data-revoke]").forEach(b => b.onclick = async () => { await this.decide(b.dataset.revoke, "revoke"); render(await this.loadAccess(name)); });
                 body.querySelectorAll("[data-review]").forEach(b => b.onclick = ev => this.review(view.grants.find(g => g.id === b.dataset.review), ev));
                 const form = body.querySelector("[data-access-form]");
-                form.onsubmit = async ev => {
-                    ev.preventDefault();
+                const more = form.querySelector("details");
+                if (this._accessMoreOpen) more.open = true;
+                more.ontoggle = () => { this._accessMoreOpen = more.open; };
+                // Every control saves on change: no Save button.
+                form.onchange = async ev => {
+                    const el = ev.target;
                     const split = (v, re) => String(v || "").split(re).map(x => x.trim()).filter(Boolean);
-                    const patch = {
-                        network: form.network.checked,
-                        env: split(form.env.value, /[\s,]+/),
-                        ro_paths: split(form.ro_paths.value, /\n+/),
-                        grant_minutes: Number(form.grant_minutes.value) || 15,
-                    };
-                    if (form.unconfined) {
-                        if (form.unconfined.checked && !s.unconfined
-                            && !window.confirm("Run this session's shell with no sandbox? Its commands will see your whole computer.")) return;
-                        patch.unconfined = form.unconfined.checked;
-                    }
+                    let patch;
+                    if (el.name === "folder") patch = { folders: { ...(s.folders || {}), [el.dataset.path]: el.value } };
+                    else if (el.name === "pci") patch = { pci_devices: Array.from(form.querySelectorAll("input[name=pci]:checked"), i => i.value) };
+                    else if (el.name === "env") patch = { env: split(el.value, /[\s,]+/) };
+                    else if (el.name === "ro_paths") patch = { ro_paths: split(el.value, /\n+/) };
+                    else if (el.name === "grant_minutes") patch = { grant_minutes: Number(el.value) || 15 };
+                    else if (el.name === "unconfined" && el.checked
+                        && !window.confirm("Run this session's shell with no sandbox? Its commands will see your whole computer.")) { el.checked = false; return; }
+                    else patch = { [el.name]: el.checked };
                     const saved = await this.saveAccess(name, patch);
-                    if (saved) render(saved);
+                    render(saved || await this.loadAccess(name));
                 };
             };
             render(a);
@@ -7496,6 +7498,7 @@ function promptModal() {
         otherText: "",
         answers: {},
         remember: false,
+        minutes: null,
 
         sync(active) {
             // x-effect calls this whenever the bound item changes.
@@ -7523,6 +7526,7 @@ function promptModal() {
             this.otherText = "";
             this.answers = {};
             this.remember = false;
+            this.minutes = p.grant_minutes ? p.grant_minutes.value : null;
             // Announce the new prompt assertively (G§9.9). Focus is NOT moved
             // to Approve; see focusOnAppear().
             try { Alpine.store("prompts").announce(this.announcement()); } catch (e) { /* no store */ }
@@ -7755,7 +7759,11 @@ function promptModal() {
                 case "input":         payload = { value: this.text }; break;
                 case "confirm":       payload = { value: true }; break;
                 case "quiz":          payload = { answers: this.answers }; break;
-                case "tool_approval": payload = { approved: true, remember: this.remember }; break;
+                case "tool_approval":
+                    payload = this.prompt.grant_minutes
+                        ? { approved: true, remember: false, minutes: Number(this.minutes) || this.prompt.grant_minutes.value }
+                        : { approved: true, remember: this.remember };
+                    break;
                 case "diff":          payload = { approved: true }; break;
                 default:              payload = { value: this.value };
             }

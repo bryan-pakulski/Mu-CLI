@@ -28,7 +28,10 @@ def _error(code: str, message: str) -> dict[str, Any]:
     description=(
         "Ask the operator for temporary access outside this session's sandbox: a host folder "
         "(kind=path, target=folder, mode=ro|rw), the SSH agent with read-only ssh config "
-        "(kind=ssh; private keys are never shared) or a local port (kind=port, target=port). "
+        "(kind=ssh; private keys are never shared), a local port (kind=port, target=port), "
+        "one host on the local network (kind=host, target=host:port, e.g. a LAN git server) or "
+        "the Docker engine (kind=docker; root-equivalent on the host, so ask only when the task "
+        "needs containers). "
         "Every grant expires (default 15 min, max 8 h). Only the operator can approve, narrow "
         "or deny it; you cannot approve your own request. Waits up to wait_seconds for the "
         "decision, then returns the grant's status. Approved access applies to the next command."
@@ -37,7 +40,7 @@ def _error(code: str, message: str) -> dict[str, Any]:
         "type": "object",
         "properties": {
             "kind": {"type": "string", "enum": list(grants.KINDS)},
-            "target": {"type": "string", "description": "Folder path, or port number. Ignored for ssh."},
+            "target": {"type": "string", "description": "Folder path, port number, or host:port. Ignored for ssh and docker."},
             "mode": {"type": "string", "enum": list(grants.MODES), "default": "ro",
                      "description": "Folders only: ro (default) or rw."},
             "duration_minutes": {"type": "integer", "minimum": 1, "maximum": grants.MAX_SECONDS // 60,
@@ -75,9 +78,14 @@ def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
         prompt_text=f"Grant {grant.mode} access to {grant.target or grant.kind}?",
         choices=["y", "n"],
         default="n",
+        grant_minutes={"value": minutes or grants.DEFAULT_SECONDS // 60,
+                       "max": grants.MAX_SECONDS // 60},
     )
+    seconds = None
     if isinstance(decision, dict):
         approved, answered = bool(decision.get("approved")), not decision.get("cancelled")
+        if decision.get("minutes"):
+            seconds = int(decision["minutes"]) * 60
     elif isinstance(decision, (tuple, list)) and decision:
         approved, answered = decision[0] in ("y", "a"), decision[0] in ("y", "a", "n", "e")
     else:
@@ -85,7 +93,7 @@ def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
     actor = "operator:prompt"
     try:
         if approved:
-            return grants.STORE.approve(grant.id, actor=actor)
+            return grants.STORE.approve(grant.id, actor=actor, seconds=seconds)
         if answered:
             return grants.STORE.deny(grant.id, actor=actor)
     except grants.GrantError:
@@ -102,7 +110,12 @@ def request_access(args, context):
     from mu.sandbox import session_access
 
     # No length asked for: the operator's default for this session (Access panel).
-    minutes = args.get("duration_minutes") or session_access.get(scope or "").grant_minutes
+    access = session_access.get(scope or "")
+    if str(args.get("kind") or "") == "ssh" and not access.ssh:
+        return _error("grant_refused", "SSH is turned off for this session")
+    if str(args.get("kind") or "") == "docker" and not access.docker:
+        return _error("grant_refused", "Docker is turned off for this session")
+    minutes = args.get("duration_minutes") or access.grant_minutes
     try:
         grant = grants.STORE.request(
             scope,

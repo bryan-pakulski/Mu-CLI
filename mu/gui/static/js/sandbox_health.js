@@ -12,7 +12,7 @@
     const run = box.querySelector('[data-sandbox-run]');
     // Health status → the shared status vocabulary (vocabulary.json `status`).
     const STATUS = { ok: 'done', warn: 'waiting', fail: 'failed', blocked: 'pending' };
-    const CAP_TITLES = { file_tools: 'File tools', bash: 'Shell', network: 'Network', ssh: 'SSH' };
+    const CAP_TITLES = { file_tools: 'File tools', bash: 'Shell', network: 'Network', ssh: 'SSH', docker: 'Docker' };
 
     function sign(status) {
         const vocab = (window.WASH && window.WASH.vocabulary && window.WASH.vocabulary.status) || {};
@@ -108,11 +108,25 @@
         select.closest('[data-optins-pick]').hidden = !values.length;
     }
 
+    const deviceBox = optForm.querySelector('[data-optins-devices]');
+    const deviceList = optForm.querySelector('[data-optins-device-list]');
+    const pickedDevices = () => Array.from(deviceList.querySelectorAll('input[name=pci]:checked'), i => i.value);
+    function setDevices(addresses) {
+        const on = new Set(addresses || []);
+        deviceList.querySelectorAll('input[name=pci]').forEach(i => { i.checked = on.has(i.value); });
+    }
+    // One checkbox per GPU or accelerator on this machine; any vendor, picked by PCI address.
+    function fillDevices(devices) {
+        deviceList.innerHTML = devices.map(d => `<label class="w-field w-field--check"><input type="checkbox" name="pci" value="${esc(d.address)}"${d.usable ? '' : ' disabled'}> <span class="w-field__label">${esc(d.name)}</span> <span class="w-row__sub">${esc(d.address)}${d.driver ? ' · ' + esc(d.driver) : ''}${d.usable ? '' : ' · no usable device nodes'}</span></label>`).join('');
+        deviceBox.hidden = !devices.length;
+    }
+
     function useFolder(folder) {
         optForm.elements.namedItem('folder').value = folder;
         const o = optinState[folder];
         optForm.elements.namedItem('env').value = o ? o.env.join('\n') : '';
         optForm.elements.namedItem('ro_paths').value = o ? o.ro_paths.join('\n') : '';
+        setDevices(o && o.pci_devices);
     }
 
     folderPick.onchange = () => {
@@ -134,6 +148,9 @@
             const data = await res.json();
             fillPick(folderPick, 'Pick a workspace folder…', data.folders || []);
             fillPick(envPick, 'Add an environment variable…', data.env || []);
+            fillDevices(data.devices || []);
+            const folder = optForm.elements.namedItem('folder').value.trim();
+            if (folder && optinState[folder]) setDevices(optinState[folder].pci_devices);
         } catch { /* choices are a convenience; typing still works */ }
     }
 
@@ -157,6 +174,7 @@
                     folder: optForm.elements.namedItem('folder').value.trim(),
                     env: envNames(),
                     ro_paths: split(optForm.elements.namedItem('ro_paths').value, /\n+/),
+                    pci_devices: pickedDevices(),
                 }),
             });
             const data = await res.json();
@@ -171,4 +189,38 @@
     load();
     loadOptins();
     loadChoices();
+
+    // Defaults for new sessions: each switch saves as soon as it changes.
+    const defForm = box.querySelector('[data-defaults-form]');
+    async function loadDefaults() {
+        try {
+            const res = await fetch('/api/sandbox/defaults', { credentials: 'same-origin' });
+            if (!res.ok) return;
+            const s = (await res.json()).settings;
+            for (const k of ['toolchains', 'bash', 'network', 'ssh', 'docker', 'limits']) defForm[k].checked = !!s[k];
+            defForm.grant_minutes.value = s.grant_minutes;
+        } catch { /* the form keeps its blanks */ }
+    }
+    async function saveDefaults(patch) {
+        try {
+            const token = (await (await fetch('/api/csrf', { credentials: 'same-origin' })).json()).token;
+            const res = await fetch('/api/sandbox/defaults', {
+                method: 'PUT', credentials: 'same-origin',
+                headers: { 'x-mucli-csrf': token, 'content-type': 'application/json' },
+                body: JSON.stringify(patch),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            window.WashToast?.show('Defaults saved', 'ok');
+        } catch (e) { window.WashToast?.show(e.message, 'danger'); }
+        loadDefaults();
+    }
+    if (defForm) {
+        defForm.addEventListener('change', ev => {
+            const el = ev.target;
+            saveDefaults({ [el.name]: el.type === 'checkbox' ? el.checked : Number(el.value) || 15 });
+        });
+        defForm.addEventListener('submit', ev => ev.preventDefault());
+        loadDefaults();
+    }
 })();

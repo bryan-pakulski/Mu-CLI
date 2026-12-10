@@ -68,8 +68,10 @@ For anything else, the agent asks and you decide.
    - `ssh`: the SSH agent socket, plus `config` and `known_hosts` read-only. Private keys are never shared.
      Mu finds the agent through `SSH_AUTH_SOCK` or the standard per-user sockets (`$XDG_RUNTIME_DIR/ssh-agent.socket`, `gcr/ssh`). A socket counts only if you own it and it answers as an agent. Mu never starts an agent or loads keys.
    - `port`: one host port on `127.0.0.1`.
+   - `host`: one `host:port` on your local network, such as a LAN git server. Only that destination opens; the rest of the LAN and your computer stay blocked.
+   - `docker`: the Docker engine socket, with `DOCKER_HOST` set. This is root-equivalent on your computer, so it is never on by default. Turn the Docker switch off in Access to refuse these requests and drop active grants.
 2. The request waits for you on the web (session header), on Android (Settings → Sandbox access), or in the terminal (`/grants`).
-3. You approve, narrow (read-only, shorter, a subfolder) or deny it. You can never widen it.
+3. You approve, set how long it lasts, narrow it (read-only, a subfolder) or deny it. You can never widen its folder or mode.
 4. The grant applies from the agent's next command.
 
 Rules:
@@ -140,6 +142,7 @@ Settings are kept in Mu's state folder, which sandboxes and tools can't reach. T
 | bwrap, user namespaces or seccomp | No shell in chat; workspace `bash` refuses to run |
 | `pasta` | Commands get no network; port grants do nothing |
 | SSH agent | SSH grants are refused. The check says why (no socket, stale `SSH_AUTH_SOCK`, not an agent, no keys) and how to fix it: `systemctl --user enable --now ssh-agent.socket`, then `ssh-add` |
+| Docker engine | Docker grants are refused. The check says why (no socket, not in the `docker` group, engine not answering) |
 | Network lockdown fails | The command fails |
 
 The sandbox never falls back to a plain host shell.

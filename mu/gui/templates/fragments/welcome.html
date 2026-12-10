@@ -391,8 +391,8 @@ function welcomeView() {
             return roots.sort((a,b)=>(rank(a)-rank(b))||(a.order-b.order));
         },
         // Same wording as the sidebar and the Android app: just now, 5m, 3h, 3d, 2w, 4mo, 1y ago.
-        sessionWhen(s){ const ts=Number(s&&s.modified_unix); return ts ? Alpine.store('sessions').relativeTime(ts) : ''; },
-        sessionWhenTitle(s){ return s&&s.modified_unix ? `Last active ${new Date(s.modified_unix*1000).toLocaleString()}` : ''; },
+        sessionWhen(s){ const ts=Number(Alpine.store('sessions').activeAt(s)); return ts ? Alpine.store('sessions').relativeTime(ts) : ''; },
+        sessionWhenTitle(s){ const ts=Alpine.store('sessions').activeAt(s); return ts ? `Last active ${new Date(ts*1000).toLocaleString()}` : ''; },
         sessionMeta(s){ const n=(s.threads||[]).length; return [s.session_type||'workspace', n ? `${n} thread${n===1?'':'s'}` : '', this.sessionWhen(s)].filter(Boolean).join(' · '); },
         formatDate(value){ if(!value)return 'unknown'; try{return new Date(value).toLocaleString();}catch{return value;} },
         syncContainerName(){ if(!this.form.containerName || this.form.containerName.startsWith('mucli-')) this.form.containerName=`mucli-${this.form.name||'session'}`; },

@@ -1004,3 +1004,10 @@ kbd {
 .mu-pairpage__status { min-height: var(--wash-type-caption-line); margin: 0; color: var(--wash-ink-3); font-size: var(--wash-type-caption-size); line-height: var(--wash-type-caption-line); }
 .mu-pairpage__status[data-tone="danger"] { color: var(--wash-danger-ink); }
 .mu-pairpage__status[data-tone="ok"] { color: var(--wash-ok-ink); }
+
+/* Access sheet: settings are switch rows (label + hint left, switch right), never checkboxes. */
+.w-access__switch { align-items: flex-start; padding-block: var(--wash-space-2); }
+.w-access__switch .w-switch__label { display: flex; flex-direction: column; gap: 2px; }
+.w-access__switch .w-row__sub { white-space: normal; }
+.w-access__switch .w-switch__input { margin-top: 2px; }
+.w-access__group { display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; min-width: 0; }

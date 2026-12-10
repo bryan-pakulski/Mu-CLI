@@ -31,6 +31,7 @@ export const CAPABILITY_LABELS: Record<string, string> = {
   bash: 'Shell',
   network: 'Network',
   ssh: 'SSH',
+  docker: 'Docker',
 };
 
 /** Vocabulary status for a check row. */
@@ -52,7 +53,7 @@ export type GrantStatus = 'pending' | 'active' | 'denied' | 'expired' | 'revoked
 export interface SandboxGrant {
   id: string;
   scope: string;
-  kind: 'path' | 'ssh' | 'port';
+  kind: 'path' | 'ssh' | 'port' | 'host' | 'docker';
   target: string;
   mode: 'ro' | 'rw';
   seconds: number;
@@ -71,6 +72,8 @@ export interface GrantDecision {
 /** What the grant reaches, in one phrase. */
 export function describeGrant(g: SandboxGrant): string {
   if (g.kind === 'ssh') return 'SSH agent, config read-only';
+  if (g.kind === 'docker') return 'Docker engine';
+  if (g.kind === 'host') return g.target;
   if (g.kind === 'port') return `Port ${g.target}`;
   return `${g.target} · ${g.mode === 'rw' ? 'read-write' : 'read-only'}`;
 }
@@ -118,12 +121,32 @@ export const sandboxApi = {
 
 // Per-session access (GET/PUT /api/sessions/{name}/access; mu/sandbox/session_access.py).
 // Settings are the operator's only: the agent can ask for grants but never change these.
+export type FolderMode = 'rw' | 'ro' | 'off';
+
 export interface SessionAccessSettings {
+  /** Per attached folder: read-write (default), read-only or off. */
+  folders: Record<string, FolderMode>;
+  toolchains: boolean;
+  bash: boolean;
   network: boolean;
+  ssh: boolean;
+  docker: boolean;
   env: string[];
   ro_paths: string[];
   grant_minutes: number | null;
+  /** GPUs and accelerators (PCI addresses) this session's shell may use. */
+  pci_devices: string[];
+  /** False lifts the CPU-time and file-size limits. */
+  limits: boolean;
   unconfined: boolean;
+}
+
+/** A GPU or accelerator on the Mu machine (GET /api/sandbox/optins/choices). */
+export interface SandboxDevice {
+  address: string;
+  name: string;
+  driver: string;
+  usable: boolean;
 }
 
 export interface HealthProblem {
@@ -154,6 +177,13 @@ export const accessApi = {
   get: (session: string) => api.get<SessionAccessView>(`/api/sessions/${encodeURIComponent(session)}/access`),
   save: (session: string, settings: Partial<SessionAccessSettings>) =>
     api.put<SessionAccessView>(`/api/sessions/${encodeURIComponent(session)}/access`, settings),
+  devices: async (): Promise<SandboxDevice[]> =>
+    (await api.get<{ devices?: SandboxDevice[] }>('/api/sandbox/optins/choices')).devices ?? [],
+  /** The defaults every session starts from (Settings → Sandbox). */
+  defaults: async (): Promise<SessionAccessSettings> =>
+    (await api.get<{ settings: SessionAccessSettings }>('/api/sandbox/defaults')).settings,
+  saveDefaults: async (settings: Partial<SessionAccessSettings>): Promise<SessionAccessSettings> =>
+    (await api.put<{ settings: SessionAccessSettings }>('/api/sandbox/defaults', settings)).settings,
   /** Any plane changed this session's settings. */
   subscribe: (onChange: (session: string) => void): SSESubscription =>
     subscribeToKind('session_access', data => onChange(String(data.session ?? ''))),

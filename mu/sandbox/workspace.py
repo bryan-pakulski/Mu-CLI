@@ -102,6 +102,7 @@ def workspace_profile(folders: List[str], cwd: str, home_dir: str) -> SandboxPro
         rw_binds=[os.path.realpath(f) for f in folders],
         ro_binds=[p for p in optins.ro_paths if os.path.exists(p)],
         toolchain_binds=[*toolchains, *ro_files],
+        pci_devices=list(optins.pci_devices),
         env={**passed_env, "PATH": _sandbox_path(toolchains), **_locale_env()},
         network=_network(),
         # Builds and test suites run long; the wall-clock timeout bounds them.
@@ -136,6 +137,8 @@ def shell_profile(folder_context: Any, session_type: str, workdir: str) -> Optio
     if kind in ("container", "orchestration") or _outer_boundary:
         return None
     access = session_access.get(session_access.scope_of(folder_context) or "")
+    if not access.bash:
+        raise runner.SandboxUnavailable("the shell is turned off for this session (Access → Shell)")
     if access.unconfined and kind == "workspace":
         # Operator-only switch for working on Mu itself; shown in the Access panel.
         return None
@@ -154,20 +157,32 @@ def shell_profile(folder_context: Any, session_type: str, workdir: str) -> Optio
             os.path.expanduser(os.environ.get("MUCLI_HOME", "~/.mucli")), "sandbox-home", "_unnamed"
         )
         profile = workspace_profile(folders, cwd, home_dir)
-    return apply_grants(apply_session_access(profile, access), folder_context)
+    return apply_grants(apply_session_access(profile, access), folder_context, ssh=access.ssh, docker=access.docker)
 
 
 def apply_session_access(profile: SandboxProfile, access) -> SandboxProfile:
     """Add this session's own settings (mu/sandbox/session_access.py) to ``profile``."""
     if not access.network:
         profile.network = "none"
+    if access.folders:
+        modes = {os.path.realpath(p): access.folder_mode(p) for p in profile.rw_binds}
+        profile.ro_binds = [*profile.ro_binds, *(p for p, m in modes.items() if m == "ro")]
+        profile.rw_binds = [p for p in profile.rw_binds if modes.get(os.path.realpath(p), "rw") == "rw"]
+    if not access.toolchains:
+        hidden = set(toolchain_paths())
+        profile.toolchain_binds = [p for p in profile.toolchain_binds if p not in hidden]
+        profile.env = {**profile.env, "PATH": _sandbox_path([])}
+    if not access.limits:
+        profile.limits = Limits(cpu_seconds=None, file_size_mb=None, open_files=profile.limits.open_files)
     profile.ro_binds = [*profile.ro_binds, *(p for p in access.ro_paths if os.path.exists(p))]
     passed = {name: os.environ[name] for name in access.env if name in os.environ}
     profile.env = {**passed, **profile.env}
+    profile.pci_devices = [*profile.pci_devices, *(d for d in access.pci_devices if d not in profile.pci_devices)]
     return profile
 
 
-def apply_grants(profile: SandboxProfile, folder_context: Any) -> SandboxProfile:
+def apply_grants(profile: SandboxProfile, folder_context: Any, *, ssh: bool = True,
+                 docker: bool = True) -> SandboxProfile:
     """Add the session's active access grants (mu/sandbox/grants.py) to ``profile``.
 
     Grants are read on every command, so an expired or revoked grant is gone from the
@@ -180,6 +195,8 @@ def apply_grants(profile: SandboxProfile, folder_context: Any) -> SandboxProfile
         if grant.kind == "path":
             (profile.rw_binds if grant.mode == "rw" else profile.ro_binds).append(grant.target)
         elif grant.kind == "ssh":
+            if not ssh:
+                continue  # SSH is turned off for this session (Access panel)
             try:
                 ssh = grants.ssh_binds()
             except grants.GrantError:
@@ -187,6 +204,15 @@ def apply_grants(profile: SandboxProfile, folder_context: Any) -> SandboxProfile
             profile.rw_binds.append(ssh["socket"])
             profile.ro_binds.extend(ssh["files"])
             profile.env.update(ssh["env"])
+        elif grant.kind == "docker":
+            if not docker:
+                continue  # Docker is turned off for this session (Access panel)
+            try:
+                engine = grants.docker_binds()
+            except grants.GrantError:
+                continue  # engine down right now: the grant applies once it answers
+            profile.rw_binds.append(engine["socket"])
+            profile.env.update(engine["env"])
         elif grant.kind == "port":
             if profile.network != "egress":
                 continue  # no sandbox network on this host: nothing to forward into
@@ -198,6 +224,17 @@ def apply_grants(profile: SandboxProfile, folder_context: Any) -> SandboxProfile
                 profile.forward_ports.append((port, mu_proxy.proxy_for(grant).port))
             else:
                 profile.forward_ports.append((port, port))
+        elif grant.kind == "host":
+            if profile.network != "egress":
+                continue  # no sandbox network: nothing to relay into
+            from mu.sandbox import host_relay
+
+            host, port = host_relay.split_target(grant.target)
+            if any(ns == port for ns, _ in profile.forward_ports):
+                continue  # that port is already taken in this sandbox by another grant
+            profile.forward_ports.append((port, host_relay.relay_for(grant).port))
+            if not host_relay.is_ip(host):
+                profile.host_aliases.append(host)
         else:
             continue
         profile.grant_ids.append(grant.id)

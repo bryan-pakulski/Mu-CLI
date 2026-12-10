@@ -507,7 +507,13 @@
                             <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use href="/static/icons/wash.svg#i-alert-triangle"></use></svg>
                             <span x-text="riskText()"></span>
                         </span>
-                        <label class="w-check w-approval__remember" x-show="shape === 'tool_approval'">
+                        <label class="w-approval__minutes" x-show="shape === 'tool_approval' && prompt.grant_minutes">
+                            <span>For</span>
+                            <input class="w-input" type="number" min="1" :max="prompt.grant_minutes && prompt.grant_minutes.max"
+                                   x-model.number="minutes" aria-label="Grant length in minutes">
+                            <span>min</span>
+                        </label>
+                        <label class="w-check w-approval__remember" x-show="shape === 'tool_approval' && !prompt.grant_minutes">
                             <input class="w-check__input" type="checkbox" x-model="remember">
                             <span x-text="'Always allow ' + (prompt.tool_name || 'this tool') + ' this session'">Always allow this tool this session</span>
                         </label>

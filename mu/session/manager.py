@@ -65,6 +65,11 @@ def _history_dir() -> str:
     return _config.HISTORY_DIR
 
 
+def _activity_mark(history: list) -> tuple:
+    """What a save compares to tell a new message from a plain re-save."""
+    return (len(history), _message_identity(history[-1]) if history else "")
+
+
 def _message_identity(message: Any) -> str:
     """Stable identity key for a history message (phase-6 F47 dedupe).
 
@@ -171,6 +176,9 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
         # per-session revision. Loaded from session.json (0 for legacy
         # sessions without one), incremented on every successful save.
         self.revision = 0
+        # When the user or agent last added to the conversation (not when the file was saved).
+        self.last_active_at = 0.0
+        self._activity_mark = None
         self.conversation_summary = ""
         self.context_retention = {}
         self.context_checkpoint = {}
@@ -368,6 +376,13 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
                     )
                     self.history = data.get("history", [])
                     _strip_tool_result_replay(self.history)
+                    # Sessions saved before this field existed start from the file's
+                    # time, read now, before anything here saves it again.
+                    try:
+                        self.last_active_at = float(data.get("last_active_at") or 0) or os.path.getmtime(filepath)
+                    except OSError:
+                        self.last_active_at = 0.0
+                    self._activity_mark = _activity_mark(self.history)
                     self.conversation_summary = str(
                         data.get("conversation_summary", "") or ""
                     )
@@ -842,6 +857,8 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
         if not isinstance(data, dict):
             raise ValueError(f"corrupt session document for {name!r}")
         self.history = data.get("history", [])
+        self.last_active_at = float(data.get("last_active_at") or 0) or self.last_active_at
+        self._activity_mark = _activity_mark(self.history)
         self.conversation_summary = str(data.get("conversation_summary", "") or "")
         self.summary_anchor = int(data.get("summary_anchor", 0) or 0)
         try:
@@ -1060,6 +1077,14 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
             self.folder_context = folder_context_obj
         return self._save_history_locked(filepath, folder_context_obj, None)
 
+    def _touch_activity(self) -> float:
+        """Move ``last_active_at`` to now only when the conversation changed since load or the last save."""
+        mark = _activity_mark(self.history)
+        if mark != self._activity_mark:
+            self.last_active_at = time.time()
+            self._activity_mark = mark
+        return self.last_active_at
+
     def _save_history_locked(self, filepath, folder_context_obj, lock_fh) -> None:
         """Write the session document (round-14 F4: called with the CAS lock
         already held when lock_fh is not None; this method owns no locking).
@@ -1089,6 +1114,7 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
                 "variables": self.variables,
                 "container_config": self.container_config,
                 "thread_meta": self.thread_meta.to_dict(),
+                "last_active_at": self._touch_activity(),
                 "conversation_summary": self.conversation_summary,
                 "context_retention": self.context_retention,
                 "context_checkpoint": self.context_checkpoint,
@@ -1602,7 +1628,7 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
                 name = entry["name"]
                 indicator = "*" if name == self.current_session_name else " "
                 mod_time = datetime.datetime.fromtimestamp(
-                    entry["modified_unix"]
+                    entry["last_active_unix"]
                 ).strftime("%Y-%m-%d %H:%M")
                 if entry["thread_parent"]:
                     label = f"  ↳ {entry['title']} [{name}]"
@@ -1674,6 +1700,7 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
                 "title": meta.title,
                 "thread_parent": "",
                 "modified_unix": mtime,
+                "last_active_unix": float(data.get("last_active_at") or 0) or mtime,
             }
         children: dict[str, list[str]] = {}
         for name, parent in thread_parents(metas).items():

@@ -61,11 +61,41 @@ test('folders and variable names can be picked, and variables are one per line',
 
     form.dispatchEvent(new window.Event('submit', { cancelable: true }));
     for (let i = 0; i < 5; i += 1) await new Promise(r => setTimeout(r, 0));
-    assert.deepEqual(sent, [{ folder: '/work/app', env: ['KUBECONFIG', 'MU_ORCH_URL'], ro_paths: ['/etc/app'] }]);
+    assert.deepEqual(sent, [{ folder: '/work/app', env: ['KUBECONFIG', 'MU_ORCH_URL'], ro_paths: ['/etc/app'], pci_devices: [] }]);
 });
 
 test('with nothing to offer the pickers stay hidden and typing still works', async t => {
     const { form } = await sandboxSection(t, { choices: { folders: [], env: [] } });
     for (const el of form.querySelectorAll('[data-optins-pick]')) assert.equal(el.hidden, true);
     assert.equal(form.elements.namedItem('folder').disabled, false);
+});
+
+test('GPUs are picked by checkbox, any vendor, and a folder brings back its saved picks', async t => {
+    const devices = [
+        { address: '0000:04:00.0', name: 'NVIDIA GeForce RTX 3060', driver: 'nvidia', usable: true },
+        { address: '0000:09:00.0', name: 'Intel Arc B580', driver: 'xe', usable: true },
+        { address: '0000:0a:00.0', name: 'Unbound accelerator', driver: '', usable: false },
+    ];
+    const { window, form, pick, sent } = await sandboxSection(t, {
+        choices: { folders: ['/work/app'], env: [], devices },
+        workspaces: { '/work/app': { env: [], ro_paths: [], pci_devices: ['0000:09:00.0'] } },
+    });
+    const boxes = Array.from(form.querySelectorAll('input[name=pci]'));
+    assert.equal(form.querySelector('[data-optins-devices]').hidden, false);
+    assert.deepEqual(boxes.map(b => b.value), devices.map(d => d.address));
+    // A device with no driver bound can't be passed through, so it can't be ticked.
+    assert.deepEqual(boxes.map(b => b.disabled), [false, false, true]);
+
+    pick('[data-optins-folders]', '/work/app');
+    assert.deepEqual(boxes.filter(b => b.checked).map(b => b.value), ['0000:09:00.0']);
+
+    boxes[0].checked = true;
+    form.dispatchEvent(new window.Event('submit', { cancelable: true }));
+    for (let i = 0; i < 5; i += 1) await new Promise(r => setTimeout(r, 0));
+    assert.deepEqual(sent.map(b => b.pci_devices), [['0000:04:00.0', '0000:09:00.0']]);
+});
+
+test('with no GPUs on the machine the device list stays hidden', async t => {
+    const { form } = await sandboxSection(t, { choices: { folders: [], env: [], devices: [] } });
+    assert.equal(form.querySelector('[data-optins-devices]').hidden, true);
 });

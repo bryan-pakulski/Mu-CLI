@@ -53,6 +53,9 @@ function CancelButton({ onPress }: { onPress: () => void }) {
 export function ToolApprovalBody(props: PromptBodyProps) {
   const { prompt, submitting, submit, cancel } = props;
   const [remember, setRemember] = useState(false);
+  const grant = prompt.grant_minutes as { value?: number; max?: number } | undefined;
+  const [minutes, setMinutes] = useState(grant?.value ? String(grant.value) : '');
+  const grantMinutes = grant ? Math.max(1, Math.min(grant.max || 480, Number(minutes) || grant.value || 15)) : undefined;
   const diff = previewDiff(prompt);
   const command = commandPreview(prompt);
   const args = prompt.shape === 'diff' ? '' : formatArgs(prompt.tool_args);
@@ -81,8 +84,10 @@ export function ToolApprovalBody(props: PromptBodyProps) {
       submitting={submitting}
       queue={queueOf(props)}
       // One control, one meaning: the checkbox decides whether the approval is remembered.
-      onApprove={() => submit(prompt.shape === 'diff' ? { approved: true } : answerPayload(prompt, { remember }))}
-      denyLabel="Cancel"
+      minutes={grant ? minutes : undefined}
+      onMinutesChange={grant ? setMinutes : undefined}
+      onApprove={() => submit(prompt.shape === 'diff' ? { approved: true } : answerPayload(prompt, { remember, minutes: grantMinutes }))}
+      denyLabel={grant ? 'Deny' : 'Cancel'}
       onDeny={cancel}
     />
   );

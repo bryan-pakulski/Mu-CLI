@@ -56,14 +56,17 @@ async def sandbox_optins():
 
 @router.get("/api/sandbox/optins/choices")
 async def sandbox_optin_choices():
-    """What the opt-in form can offer: known workspace folders and variable names (no values)."""
+    """What the opt-in forms can offer: workspace folders, variable names (no values), GPUs."""
     import os
 
     from mu.sandbox import optins
     from utils import config
 
+    from mu.sandbox import devices
+
     folders = await run_in_threadpool(optins.session_folders, os.path.join(config.HISTORY_DIR, "sessions"))
-    return {"folders": folders, "env": optins.env_name_choices()}
+    pci = await run_in_threadpool(devices.choices)
+    return {"folders": folders, "env": optins.env_name_choices(), "devices": pci}
 
 
 @router.put("/api/sandbox/optins")
@@ -80,7 +83,8 @@ async def sandbox_optins_set(request: Request):
     try:
         clean = optins.set_for(
             folder,
-            optins.WorkspaceOptIns(env=list(body.get("env") or []), ro_paths=list(body.get("ro_paths") or [])),
+            optins.WorkspaceOptIns(env=list(body.get("env") or []), ro_paths=list(body.get("ro_paths") or []),
+                                   pci_devices=list(body.get("pci_devices") or [])),
         )
     except optins.OptInError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -217,6 +221,30 @@ async def session_access_put(name: str, request: Request):
     view = await run_in_threadpool(_session_access_view, name, _folders_of(request, name))
     _publish_access(name)
     return view
+
+
+@router.get("/api/sandbox/defaults")
+async def session_defaults_get():
+    from mu.sandbox import session_access
+
+    return {"settings": session_access.defaults().to_dict()}
+
+
+@router.put("/api/sandbox/defaults")
+async def session_defaults_put(request: Request):
+    from fastapi import HTTPException
+
+    from mu.sandbox import grants, session_access
+
+    csrf.check_request(request)
+    body = await request.json()
+    current = session_access.defaults().to_dict()
+    merged = {**current, **{k: body[k] for k in session_access.DEFAULT_FIELDS if k in body}}
+    try:
+        saved = session_access.set_defaults(session_access.SessionAccess(**merged), actor=_operator(request))
+    except (session_access.SessionAccessError, grants.GrantError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"settings": saved.to_dict()}
 
 
 _bus = None

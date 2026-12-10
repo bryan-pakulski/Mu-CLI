@@ -231,6 +231,19 @@ def test_a_paired_browser_keeps_csrf_and_refuses_other_sites(app):
     assert closed.value.code == 1008
 
 
+def test_a_paired_browser_gets_a_token_and_can_save_session_settings(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("MUCLI_HOME", str(tmp_path / "home"))
+    browser, _ = _paired_browser(app)
+    token = browser.get("/api/csrf")
+    assert token.status_code == 200, token.text
+    r = browser.put("/api/sessions/demo/access", json={"limits": False},
+                    headers={"Origin": "http://testserver", token.json()["header"]: token.json()["token"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["settings"]["limits"] is False
+    assert browser.post("/api/devices/pairing", json={},
+                        headers={token.json()["header"]: token.json()["token"]}).status_code == 403
+
+
 def test_a_browser_signs_out_and_its_cookie_is_cleared(app):
     browser, _ = _paired_browser(app)
     r = browser.delete("/api/devices/self", headers={"Origin": "http://testserver"})

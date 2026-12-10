@@ -13,6 +13,11 @@ Kinds:
 * ``ssh``   the ssh-agent socket plus read-only ``config`` and ``known_hosts``. Private key
   files are never bound.
 * ``port``  a host TCP port reachable from the sandbox (applied by the network layer).
+* ``docker`` the Docker engine socket, with ``DOCKER_HOST`` pointing at it. This is
+  root-equivalent on the host, so it is only ever shared through an expiring grant.
+* ``host``  one ``host:port`` on the local network (a git server, a NAS), relayed into the
+  sandbox under its own name (``mu/sandbox/host_relay.py``). The rest of the LAN stays
+  blocked. Names that resolve to this computer are refused; use a port grant.
 
 Grants live only in this process: a restart drops them all. The audit trail (request,
 approve, deny, expire, revoke) is appended to ``<Mu home>/sandbox/grants_audit.jsonl``.
@@ -30,7 +35,7 @@ from typing import Callable, Dict, List, Optional
 
 from mu.sandbox.optins import OptInError, WorkspaceOptIns, control_dir, validate as validate_optins
 
-KINDS = ("path", "ssh", "port")
+KINDS = ("path", "ssh", "port", "host", "docker")
 MODES = ("ro", "rw")
 DEFAULT_SECONDS = 15 * 60
 MAX_SECONDS = 8 * 60 * 60
@@ -93,6 +98,8 @@ def _validate_target(kind: str, target: str) -> str:
         return folder
     if kind == "ssh":
         return "agent"
+    if kind == "docker":
+        return "engine"
     if kind == "port":
         try:
             port = int(str(target).strip())
@@ -106,6 +113,15 @@ def _validate_target(kind: str, target: str) -> str:
             # TLS to the node endpoint can't be inspected by the read-only listener.
             raise GrantError(f"port {port} is Mu's orchestration endpoint and can't be granted")
         return str(port)
+    if kind == "host":
+        from mu.sandbox import host_relay
+
+        try:
+            host, port = host_relay.split_target(target)
+            host_relay.resolve(host, port)
+        except (ValueError, OSError) as exc:
+            raise GrantError(str(exc) or f"can't reach {target}") from None
+        return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     raise GrantError(f"unknown access kind {kind!r}; use one of {', '.join(KINDS)}")
 
 
@@ -185,9 +201,8 @@ class GrantStore:
             new_mode = (mode or grant.mode).lower()
             if new_mode not in MODES or (grant.mode == "ro" and new_mode == "rw"):
                 raise GrantError("an approval may narrow the request, never widen it")
+            # The length is the operator's call (shorter or longer, within the bounds).
             new_seconds = grant.seconds if seconds in (None, "", 0) else _clamp_seconds(seconds)
-            if new_seconds > grant.seconds:
-                raise GrantError("an approval may shorten the request, never lengthen it")
             new_target = grant.target
             if target and grant.kind == "path":
                 new_target = _validate_target("path", target)
@@ -367,7 +382,18 @@ def ssh_binds() -> Dict[str, object]:
     return {"socket": sock, "files": files, "env": {"SSH_AUTH_SOCK": sock}}
 
 
+
+def docker_binds() -> Dict[str, object]:
+    """Socket and env for a docker grant."""
+    from mu.sandbox import docker_socket
+
+    probe = docker_socket.find()
+    if probe.socket is None:
+        raise GrantError(f"Docker is not available: {probe.problem}")
+    return {"socket": probe.socket, "env": {"DOCKER_HOST": f"unix://{probe.socket}"}}
+
+
 __all__ = [
     "ACTIVE", "DEFAULT_SECONDS", "DENIED", "EXPIRED", "Grant", "GrantError", "GrantStore",
-    "KINDS", "MAX_SECONDS", "PENDING", "REVOKED", "STORE", "path_roots", "scope_of", "ssh_binds",
+    "KINDS", "MAX_SECONDS", "PENDING", "REVOKED", "STORE", "docker_binds", "path_roots", "scope_of", "ssh_binds",
 ]

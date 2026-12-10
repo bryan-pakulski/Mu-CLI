@@ -17,7 +17,7 @@ import { vocabulary } from '../theme/wash.generated';
 import { Text } from './Text';
 import { Chip } from './Chip';
 import { Button } from './Button';
-import { CheckRow, ChoiceRow } from './Form';
+import { CheckRow, ChoiceRow, TextField } from './Form';
 import { DiffView, looksLikeDiff } from './DiffView';
 import { InkDrop } from './Progress';
 import { useGlass } from './Glass';
@@ -107,11 +107,15 @@ export type ApprovalCardProps = {
   /** Deny label; "Cancel" keeps the existing prompt-cancel semantics. */
   denyLabel?: string;
   denyIsDestructive?: boolean;
+  /** Access grants: how long the grant lasts, editable before allowing (minutes). */
+  minutes?: string;
+  onMinutesChange?: (value: string) => void;
 };
 
 export function ApprovalCard({
   toolName, title, command, diff, description, target, preview, risk, highRisk, remember, onRememberChange, onApprove, onDeny, onEdit,
   submitting, queue, approveTestID, denyTestID, rememberTestID, denyLabel = 'Deny', denyIsDestructive,
+  minutes, onMinutesChange,
 }: ApprovalCardProps) {
   const { colors } = useTheme();
   const tone: Tone = highRisk ? 'danger' : 'attention';
@@ -139,7 +143,16 @@ export function ApprovalCard({
           </View>
         )
       ) : null}
-      <CheckRow label="Always allow this tool" checked={remember} onChange={onRememberChange} testID={rememberTestID} />
+      {onMinutesChange ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Text variant="body" tone="ink2">For</Text>
+          <TextField value={minutes ?? ''} onChangeText={v => onMinutesChange(v.replace(/[^0-9]/g, ''))} keyboardType="number-pad"
+            accessibilityLabel="Grant length in minutes" style={{ width: 80 }} testID="grant-minutes" />
+          <Text variant="body" tone="ink2">minutes</Text>
+        </View>
+      ) : (
+        <CheckRow label="Always allow this tool" checked={remember} onChange={onRememberChange} testID={rememberTestID} />
+      )}
       {submitting ? (
         <View style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><InkDrop label="Submitting…" /></View>
       ) : (
@@ -147,7 +160,7 @@ export function ApprovalCard({
           {onEdit ? <Button variant="ghost" label="Edit" onPress={onEdit} /> : null}
           <Button variant={denyIsDestructive ? 'danger' : 'secondary'} label={denyLabel} onPress={onDeny} testID={denyTestID} />
           {/* One control, one meaning: the checkbox decides whether the approval is remembered. */}
-          <Button variant="primary" icon="check" label={remember ? 'Always allow' : 'Allow once'} onPress={onApprove} testID={approveTestID} haptic="medium" />
+          <Button variant="primary" icon="check" label={onMinutesChange ? 'Allow' : remember ? 'Always allow' : 'Allow once'} onPress={onApprove} testID={approveTestID} haptic="medium" />
         </View>
       )}
     </PromptFrame>

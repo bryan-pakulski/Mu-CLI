@@ -58,6 +58,11 @@ class SandboxProfile:
     grant_ids: List[str] = field(default_factory=list)
     # Port grants: (port inside the sandbox, host loopback port). Egress only.
     forward_ports: List[Tuple[int, int]] = field(default_factory=list)
+    # Host grants: names the sandbox's /etc/hosts points at its own loopback, where the
+    # granted port is forwarded to that grant's relay.
+    host_aliases: List[str] = field(default_factory=list)
+    # PCI devices (GPUs, accelerators) the operator opted in: addresses like 0000:04:00.0.
+    pci_devices: List[str] = field(default_factory=list)
 
     def validate(self) -> None:
         blocked = sorted(PROVIDER_KEY_NAMES & set(self.env))

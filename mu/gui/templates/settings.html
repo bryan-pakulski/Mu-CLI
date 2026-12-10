@@ -150,6 +150,22 @@
                 <summary>Details: every check</summary>
                 <ul class="w-rows" data-sandbox-checks aria-label="Sandbox checks"></ul>
             </details>
+            {#- Defaults every session starts from (mu/sandbox/session_access.py); each session can
+                change its own in its Access sheet. -#}
+            <h3 class="w-formsection__subtitle">Defaults for new sessions</h3>
+            <form class="w-form" data-defaults-form>
+                <fieldset class="w-access__group"><legend class="w-field__label">Folders</legend>
+                    <label class="w-switch w-access__switch"><span class="w-switch__label"><span class="w-row__title">Toolchains</span><span class="w-row__sub">Read-only: pyenv, ~/.local, cargo, rustup</span></span><input class="w-switch__input" type="checkbox" role="switch" name="toolchains"></label>
+                </fieldset>
+                <fieldset class="w-access__group"><legend class="w-field__label">Capabilities</legend>
+                    <label class="w-switch w-access__switch"><span class="w-switch__label"><span class="w-row__title">Shell</span><span class="w-row__sub">Sandboxed bash</span></span><input class="w-switch__input" type="checkbox" role="switch" name="bash"></label>
+                    <label class="w-switch w-access__switch"><span class="w-switch__label"><span class="w-row__title">Internet</span><span class="w-row__sub">Your computer and local network stay blocked</span></span><input class="w-switch__input" type="checkbox" role="switch" name="network"></label>
+                    <label class="w-switch w-access__switch"><span class="w-switch__label"><span class="w-row__title">SSH</span><span class="w-row__sub">Only through an access grant you approve</span></span><input class="w-switch__input" type="checkbox" role="switch" name="ssh"></label>
+                    <label class="w-switch w-access__switch"><span class="w-switch__label"><span class="w-row__title">Docker</span><span class="w-row__sub">Only through an access grant you approve</span></span><input class="w-switch__input" type="checkbox" role="switch" name="docker"></label>
+                    <label class="w-switch w-access__switch"><span class="w-switch__label"><span class="w-row__title">Resource limits</span><span class="w-row__sub">CPU time and file size capped</span></span><input class="w-switch__input" type="checkbox" role="switch" name="limits"></label>
+                </fieldset>
+                <label class="w-field"><span class="w-field__label">Grant length (minutes)</span><input class="w-input" type="number" min="1" max="480" name="grant_minutes"></label>
+            </form>
             {#- Standing opt-ins (mu/sandbox/optins.py): set here only, never by a tool. Provider keys,
                 secret locations, / , $HOME and Mu's state directory are refused. -#}
             <h3 class="w-formsection__subtitle">Workspace opt-ins</h3>
@@ -161,6 +177,7 @@
                 <label class="w-field"><span class="w-field__label">Environment variables (one per line)</span><textarea class="w-input" name="env" rows="3" placeholder="MU_ORCH_URL&#10;KUBECONFIG"></textarea></label>
                 <span class="w-select" data-optins-pick hidden><select class="w-select__control" data-optins-env aria-label="Add an environment variable"></select></span>
                 <label class="w-field"><span class="w-field__label">Read-only folders (one per line)</span><textarea class="w-input" name="ro_paths" rows="3" placeholder="/home/you/.config/mucli-orch"></textarea></label>
+                <fieldset class="w-field" data-optins-devices hidden><legend class="w-field__label">GPUs and accelerators</legend><div data-optins-device-list></div></fieldset>
                 <div class="w-btn-row"><button type="submit" class="w-btn" data-variant="primary">Save opt-ins</button></div>
             </form>
         </div>

@@ -11,7 +11,7 @@ import React, { useEffect, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { devicesApi, type PairedDevice } from '../api/devices';
-import { CAPABILITY_LABELS, checkStatus, describeGrant, grantsApi, healthSummary, mergeGrant, remainingLabel, sandboxApi, type SandboxGrant, type SandboxHealth, type WorkspaceOptIns } from '../api/sandbox';
+import { accessApi, CAPABILITY_LABELS, checkStatus, describeGrant, grantsApi, healthSummary, mergeGrant, remainingLabel, sandboxApi, type SandboxGrant, type SandboxHealth, type SessionAccessSettings, type WorkspaceOptIns } from '../api/sandbox';
 import { useConnectionStore } from '../store/connection';
 import { TEXT_SCALE_RANGE, useTheme, type ThemePreference } from '../theme/ThemeContext';
 import { ACCENTS, PALETTES, SCENERY, accentLabel, accentTone, paletteLabel, paletteNote, radii, sceneryAccent, sceneryLabel, sceneryNote, spacing, washColors, type AccentName, type PaletteName, type SceneryName } from '../theme/tokens';
@@ -31,6 +31,8 @@ export function SettingsScreen() {
   const { baseUrl, isConnected, pairingRequired } = useConnectionStore();
   const [me, setMe] = useState<PairedDevice | null>(null);
   const [sandbox, setSandbox] = useState<SandboxHealth | null>(null);
+  // Defaults every session starts from (mu/sandbox/session_access.py); each session can override.
+  const [defaults, setDefaults] = useState<SessionAccessSettings | null>(null);
   const [sandboxRunning, setSandboxRunning] = useState(false);
   // Access grants (mu/sandbox/grants.py): agents only ask; the operator decides here.
   const [grants, setGrants] = useState<SandboxGrant[]>([]);
@@ -61,9 +63,14 @@ export function SettingsScreen() {
     let cancelled = false;
     sandboxApi.get().then(s => { if (!cancelled) setSandbox(s); }).catch(() => undefined);
     sandboxApi.optins().then(o => { if (!cancelled) setOptins(o); }).catch(() => undefined);
+    accessApi.defaults().then(d => { if (!cancelled) setDefaults(d); }).catch(() => undefined);
     const sub = sandboxApi.subscribe(s => { if (!cancelled) setSandbox(s); });
     return () => { cancelled = true; sub.close(); };
   }, [baseUrl, isConnected, pairingRequired]);
+
+  const saveDefault = async (patch: Partial<SessionAccessSettings>) => {
+    try { setDefaults(await accessApi.saveDefaults(patch)); } catch { /* the switch snaps back to the saved value */ }
+  };
 
   const rerunSandbox = async () => {
     setSandboxRunning(true);
@@ -168,6 +175,23 @@ export function SettingsScreen() {
           </Rows>
           <Button small variant="secondary" label={sandboxRunning ? 'Checking…' : 'Re-run checks'} loading={sandboxRunning}
             disabled={!isConnected || sandboxRunning} onPress={rerunSandbox} testID="sandbox-run" />
+        </Section>
+
+        <Section title="Defaults for new sessions" lede="Each session can change these in its Access screen.">
+          <Text variant="eyebrow" tone="ink3">Toolchains</Text>
+            <SwitchRow label="Toolchains" hint="Read-only pyenv, cargo, rustup and ~/.local, so builds work." value={defaults?.toolchains ?? true} disabled={!defaults}
+              onValueChange={v => saveDefault({ toolchains: v })} testID="defaults-toolchains" />
+          <Text variant="eyebrow" tone="ink3">Shell &amp; network</Text>
+            <SwitchRow label="Shell" hint="Sandboxed bash." value={defaults?.bash ?? true} disabled={!defaults}
+              onValueChange={v => saveDefault({ bash: v })} testID="defaults-bash" />
+            <SwitchRow label="Internet" hint="Internet only; your computer and local network stay blocked." value={defaults?.network ?? true} disabled={!defaults}
+              onValueChange={v => saveDefault({ network: v })} testID="defaults-network" />
+            <SwitchRow label="SSH" hint="Only through an access grant you approve." value={defaults?.ssh ?? true} disabled={!defaults}
+              onValueChange={v => saveDefault({ ssh: v })} testID="defaults-ssh" />
+            <SwitchRow label="Docker" hint="Only through an access grant you approve." value={defaults?.docker ?? true} disabled={!defaults}
+              onValueChange={v => saveDefault({ docker: v })} testID="defaults-docker" />
+            <SwitchRow label="Resource limits" hint="CPU-time and file-size caps. Off for long builds or training." value={defaults?.limits ?? true} disabled={!defaults}
+              onValueChange={v => saveDefault({ limits: v })} testID="defaults-limits" />
         </Section>
 
         <Section title="Workspace opt-ins" lede="What a workspace's shell always gets. Edit these in Settings → Sandbox on the web.">

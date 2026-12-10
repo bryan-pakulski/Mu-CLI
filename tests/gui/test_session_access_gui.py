@@ -53,4 +53,4 @@ def test_changes_need_csrf_and_valid_values(client):
     assert no_token.status_code == 403
     assert client.put("/api/sessions/dev/access", json={"grant_minutes": 0}).status_code == 422
     assert client.put("/api/sessions/dev/access", json={"ro_paths": ["/"]}).status_code == 422
-    assert session_access.get("dev").is_default()
+    assert session_access.get("dev") == session_access.defaults()

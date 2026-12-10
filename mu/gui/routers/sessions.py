@@ -516,6 +516,9 @@ def _summarize(
         "awaiting_input": name in (awaiting_names or set()),
         "modified_at": datetime.datetime.fromtimestamp(mtime).isoformat(timespec="seconds"),
         "modified_unix": mtime,
+        # Last message from the person or the agent; loading or re-saving doesn't move it.
+        # Sessions saved before this was recorded fall back to the file's time.
+        "last_active_unix": _last_active(data, mtime),
         "session_type": normalize_session_type(variables.get("session_type")),
         "unreadable": unreadable,
         "container_name": container_config.get("container_name"),
@@ -524,6 +527,13 @@ def _summarize(
         "thread_title": thread_meta.title,
         "thread_created_at": thread_meta.created_at,
     }
+
+
+def _last_active(data: Dict[str, Any], mtime: float) -> float:
+    try:
+        return float(data.get("last_active_at") or 0) or mtime
+    except (TypeError, ValueError):
+        return mtime
 
 
 def _cas_write_session_data(name: str, data: Dict[str, Any], expected_revision: int) -> int:

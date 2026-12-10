@@ -71,3 +71,17 @@ test('no turns yet shows a plain empty state', () => {
     w.MuTurnChart.render(el, { turns: [], models: [], insights: [], totals: {} });
     assert.match(el.textContent, /No finished turns yet/);
 });
+
+test('tokens in and out get their own panels, details and table columns', () => {
+    const w = page();
+    const el = w.document.getElementById('c');
+    w.MuTurnChart.render(el, data);
+    const panels = [...el.querySelectorAll('.turn-chart__panel')].map(n => n.textContent);
+    assert.deepEqual(panels, ['Peak context', 'Cost', 'Tokens in', 'Tokens out']);
+    // Each turn draws one bar per panel it has a value for: turn 2 has context, cost, in and out.
+    assert.equal(el.querySelectorAll('.turn-chart__turn')[1].querySelectorAll('rect:not(.turn-chart__hit)').length, 4);
+    assert.match(el.querySelectorAll('.turn-chart__turn')[1].getAttribute('aria-label'), /100 in · 20 out/);
+    const heads = [...el.querySelectorAll('.turn-chart__table th')].map(n => n.textContent);
+    assert.ok(heads.includes('In') && heads.includes('Out'));
+    assert.match(el.querySelectorAll('.turn-chart__table tbody tr')[1].textContent, /100.*20/);
+});

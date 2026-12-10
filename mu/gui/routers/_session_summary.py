@@ -19,7 +19,7 @@ from typing import Callable
 _MAX_BYTES = 262_144
 # Fields the six-field session card needs. Everything else is skipped, so a
 # multi-MB `history` value in the head window costs one scan, not one decode.
-_CARD_KEYS = ("revision", "variables", "container_config", "thread_meta")
+_CARD_KEYS = ("revision", "variables", "container_config", "thread_meta", "last_active_at")
 
 
 _DECODER = json.JSONDecoder()

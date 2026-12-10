@@ -33,6 +33,7 @@ CAPABILITY_LABELS = {
     "bash": ("Shell works", "Shell off"),
     "network": ("Internet works; your computer and local network stay blocked", "Network off"),
     "ssh": ("SSH works through your agent", "SSH off"),
+    "docker": ("Docker works through an access grant", "Docker off"),
 }
 
 
@@ -290,6 +291,18 @@ def _check_toolchains(path_env: Optional[str] = None, home: Optional[str] = None
     return Check("toolchains", title, OK, f"shared read-only: {shared}")
 
 
+def _check_docker() -> Check:
+    """A Docker engine socket a docker grant can share."""
+    from mu.sandbox import docker_socket
+
+    probe = docker_socket.find()
+    if probe.socket is None:
+        return Check("docker", "Docker engine", WARN, f"{probe.problem}. Docker grants are unavailable",
+                     "Start Docker and make sure your user can reach its socket (the docker group), "
+                     "then re-run the checks.")
+    return Check("docker", "Docker engine", OK, f"engine answers at {probe.socket}")
+
+
 def _check_ssh_agent() -> Check:
     """An agent SSH grants can share: found, owned by this user, answering, holding keys."""
     from mu.sandbox import ssh_agent
@@ -353,6 +366,8 @@ def _capabilities(checks: Dict[str, Check]) -> Dict[str, Capability]:
     agent = checks["ssh_agent"]
     caps["ssh"] = caps["bash"] if not caps["bash"].available else (
         Capability(True) if agent.status == OK else off("ssh_agent"))
+    caps["docker"] = caps["bash"] if not caps["bash"].available else (
+        Capability(True) if checks["docker"].status == OK else off("docker"))
     return caps
 
 
@@ -371,7 +386,7 @@ def collect(sessions_dir: Optional[str] = None) -> Snapshot:
     smoke = _check_smoke(ready)
     pasta = _check_pasta()
     checks += [smoke, pasta, _check_egress(smoke.status == OK and pasta.status == OK), _check_toolchains(),
-               _check_ssh_agent(),
+               _check_ssh_agent(), _check_docker(),
                _check_scratch(sessions_dir if sessions_dir is not None else _sessions_dir())]
     by_id = {c.id: c for c in checks}
     return Snapshot(checked_at=time.time(), checks=checks, capabilities=_capabilities(by_id))

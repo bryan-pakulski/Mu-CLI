@@ -6,14 +6,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import {
-  accessApi, describeGrant, grantsApi, remainingLabel, sandboxApi,
-  type SessionAccessSettings, type SessionAccessView,
+  accessApi, describeGrant, type SandboxDevice, grantsApi, remainingLabel, sandboxApi,
+  type FolderMode, type SessionAccessSettings, type SessionAccessView,
 } from '../api/sandbox';
 import { useConnectionStore } from '../store/connection';
 import { spacing } from '../theme/tokens';
-import { Button, Field, PageHeader, Row, Rows, SwitchRow, Text, TextField } from '../ui';
-
-const CAPABILITIES: Array<[string, string]> = [['bash', 'Shell'], ['network', 'Network'], ['ssh', 'SSH']];
+import { Button, Field, PageHeader, Row, Rows, Segmented, SwitchRow, Text, TextField } from '../ui';
 
 export function AccessScreen() {
   const navigation = useNavigation();
@@ -25,6 +23,7 @@ export function AccessScreen() {
   const [folders, setFolders] = useState('');
   const [env, setEnv] = useState('');
   const [minutes, setMinutes] = useState('');
+  const [devices, setDevices] = useState<SandboxDevice[]>([]);
 
   const apply = useCallback((v: SessionAccessView) => {
     setView(v);
@@ -36,6 +35,7 @@ export function AccessScreen() {
   const load = useCallback(() => {
     if (!session || !isConnected) return;
     accessApi.get(session).then(apply).catch(e => setError(String(e?.message ?? e)));
+    accessApi.devices().then(setDevices).catch(() => setDevices([]));
   }, [session, isConnected, apply]);
 
   useEffect(() => {
@@ -72,6 +72,10 @@ export function AccessScreen() {
   }
   const s = view?.settings;
   const caps = view?.health.capabilities ?? {};
+  const capHint = (key: string, ok: string) => {
+    const c = caps[key];
+    return !c || c.available ? ok : `Unavailable: ${c.reason ?? 'checking…'}`;
+  };
   const pending = (view?.grants ?? []).filter(g => g.status === 'pending');
   const active = (view?.grants ?? []).filter(g => g.status === 'active');
 
@@ -92,19 +96,56 @@ export function AccessScreen() {
           <Button label="Check again" variant="secondary" disabled={busy} onPress={checkAgain} testID="access-check" />
         </Section>
 
-        <Section title="This session can reach">
-          <Rows>
-            {(view?.folders ?? []).map(f => <Row key={f} title={f} sub="Read and write" />)}
-            {(view?.toolchains ?? []).map(t => <Row key={t} title={t} sub="Toolchain · read only" />)}
-            {(s?.ro_paths ?? []).map(p => <Row key={p} title={p} sub="This session · read only" />)}
-            {CAPABILITIES.map(([key, label]) => {
-              const c = caps[key];
-              const off = key === 'network' && s && !s.network;
-              return <Row key={key} status={c?.available && !off ? 'done' : 'failed'} title={label} testID={`access-cap-${key}`}
-                sub={off ? 'Off for this session' : c?.available ? 'Available' : c?.reason ?? 'Checking…'} />;
-            })}
+        {s?.unconfined ? (
+          <Section title="Shell runs unconfined" lede="No sandbox: this session's commands see the whole computer, as your user. File tools still stay in the attached folders." />
+        ) : null}
+
+        <Section title="Folders" lede="Attached folders this session can use.">
+          <Rows empty="No folders attached.">
+            {(view?.folders ?? []).map(f => (
+              <View key={f} style={styles.folder} testID={`access-folder-${f}`}>
+                <View style={{ flex: 1 }}>
+                  <Text variant="body" style={{ fontWeight: '500' }}>{f.split('/').pop() || f}</Text>
+                  <Text variant="caption" tone="ink3" numberOfLines={1}>{f}</Text>
+                </View>
+                <Segmented<FolderMode> accessibilityLabel={`Access to ${f}`} value={s?.folders?.[f] ?? 'rw'}
+                  options={[{ value: 'rw', label: 'Edit' }, { value: 'ro', label: 'Read' }, { value: 'off', label: 'Off' }].map(o => ({ ...o, testID: `access-folder-${f}-${o.value}` })) as Array<{ value: FolderMode; label: string; testID: string }>}
+                  onChange={m => save({ folders: { ...(s?.folders ?? {}), [f]: m } })} />
+              </View>
+            ))}
           </Rows>
         </Section>
+
+        <Section title="Toolchains">
+          <SwitchRow label="Toolchains" hint={(view?.toolchains ?? []).length ? `Read-only · ${(view?.toolchains ?? []).join(', ')}` : 'None found on this computer.'}
+            value={s?.toolchains ?? true} disabled={busy || !s} onValueChange={v => save({ toolchains: v })} testID="access-toolchains" />
+        </Section>
+
+        <Section title="Shell and network">
+          <SwitchRow label="Shell" hint={capHint('bash', 'Sandboxed bash')}
+            value={s?.bash ?? true} disabled={busy || !s} onValueChange={v => save({ bash: v })} testID="access-bash" />
+          <SwitchRow label="Internet" hint={capHint('network', 'Internet only; your computer and local network stay blocked.')}
+            value={s?.network ?? true} disabled={busy || !s} onValueChange={v => save({ network: v })} testID="access-network" />
+          <SwitchRow label="SSH" hint={capHint('ssh', 'Only through an access grant you approve.')}
+            value={s?.ssh ?? true} disabled={busy || !s} onValueChange={v => save({ ssh: v })} testID="access-ssh" />
+          <SwitchRow label="Docker" hint={capHint('docker', "Only through an access grant you approve; full control of the host's containers.")}
+            value={s?.docker ?? true} disabled={busy || !s} onValueChange={v => save({ docker: v })} testID="access-docker" />
+          <SwitchRow label="Resource limits" hint="CPU time and file size capped. Turn off for long builds or training runs."
+            value={s?.limits ?? true} disabled={busy || !s} onValueChange={v => save({ limits: v })} testID="access-limits" />
+        </Section>
+
+        {devices.length ? (
+          <Section title="GPUs and accelerators">
+            {devices.map(d => {
+              const picked = s?.pci_devices.includes(d.address) ?? false;
+              return (
+                <SwitchRow key={d.address} label={d.name} hint={d.usable ? `${d.address} · ${d.driver}` : `${d.address} · no usable device node`}
+                  value={picked} disabled={busy || !s || (!d.usable && !picked)} testID={`access-device-${d.address}`}
+                  onValueChange={v => save({ pci_devices: v ? [...(s?.pci_devices ?? []), d.address] : (s?.pci_devices ?? []).filter(a => a !== d.address) })} />
+              );
+            })}
+          </Section>
+        ) : null}
 
         <Section title="Requests and grants">
           <Rows empty="No access requests.">
@@ -123,9 +164,7 @@ export function AccessScreen() {
           </Rows>
         </Section>
 
-        <Section title="Settings for this session">
-          <SwitchRow label="Network" hint="Internet only; your computer and local networks stay blocked."
-            value={s?.network ?? true} disabled={busy || !s} onValueChange={v => save({ network: v })} testID="access-network" />
+        <Section title="Advanced">
           <SwitchRow label="Unconfined" hint="Run this workspace session's shell without the sandbox. Only for working on Mu itself."
             value={s?.unconfined ?? false} disabled={busy || !s} onValueChange={v => save({ unconfined: v })} testID="access-unconfined" />
           <Field label="Extra read-only folders" hint="One per line. Secret locations are refused.">
@@ -148,10 +187,11 @@ export function AccessScreen() {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, lede, children }: { title: string; lede?: string; children?: React.ReactNode }) {
   return (
     <View style={styles.section}>
       <Text variant="title3" accessibilityRole="header">{title}</Text>
+      {lede ? <Text variant="caption" tone="ink3">{lede}</Text> : null}
       {children}
     </View>
   );
@@ -162,4 +202,5 @@ const styles = StyleSheet.create({
   pad: { padding: spacing.base },
   body: { padding: spacing.base, gap: spacing.lg },
   section: { gap: spacing.md },
+  folder: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xs },
 });

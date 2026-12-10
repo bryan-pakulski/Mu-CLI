@@ -70,6 +70,9 @@ def session_roots(folder_context: Any, session_type: str) -> list[str]:
         os.path.realpath(os.path.abspath(os.path.expanduser(str(folder))))
         for folder in (getattr(folder_context, "folders", None) or [])
     ]
+    access = _session_access(folder_context)
+    if access is not None and access.folders:
+        roots = [r for r in roots if access.folder_mode(r) != "off"]
     scratch = _chat_scratch(folder_context, session_type)
     if scratch:
         roots.append(scratch)
@@ -85,12 +88,24 @@ def _granted_folders(folder_context: Any, *, writable_only: bool = False) -> lis
             if not writable_only or g.mode == "rw"]
 
 
+def _session_access(folder_context: Any):
+    """This session's operator settings (mu/sandbox/session_access.py), or ``None``."""
+    from mu.sandbox import session_access
+
+    scope = session_access.scope_of(folder_context)
+    return session_access.get(scope) if scope else None
+
+
 def writable_root(filename: str, folder_context: Any, session_type: str) -> bool:
-    """Whether writes to ``filename`` are allowed: its root is not a read-only grant."""
+    """Whether writes to ``filename`` are allowed: its root is not read-only (a grant or
+    the session's folder setting)."""
     if normalize_session_type(session_type) == "container":
         return True
     root = containing_root(filename, folder_context, session_type)
     if root is None:
+        return False
+    access = _session_access(folder_context)
+    if access is not None and access.folder_mode(root) == "ro":
         return False
     if root in _granted_folders(folder_context) and root not in _granted_folders(
         folder_context, writable_only=True

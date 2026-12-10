@@ -170,7 +170,7 @@ export function quizOptionValue(o: unknown): string {
   return String(o);
 }
 
-export type AnswerState = { selected?: string[]; otherText?: string; useOther?: boolean; text?: string; answers?: Record<string, string>; remember?: boolean; confirm?: boolean };
+export type AnswerState = { selected?: string[]; otherText?: string; useOther?: boolean; text?: string; answers?: Record<string, string>; remember?: boolean; confirm?: boolean; minutes?: number };
 
 /** The POST /api/prompts/{id}/answer payload for a shape (unchanged from the web). */
 export function answerPayload(p: PromptLike, s: AnswerState): Record<string, unknown> {
@@ -185,7 +185,7 @@ export function answerPayload(p: PromptLike, s: AnswerState): Record<string, unk
     case 'input': return { value: s.text ?? '' };
     case 'confirm': return { value: s.confirm !== false };
     case 'quiz': return { answers: s.answers || {} };
-    case 'tool_approval': return { approved: true, remember: !!s.remember };
+    case 'tool_approval': return s.minutes ? { approved: true, remember: false, minutes: s.minutes } : { approved: true, remember: !!s.remember };
     case 'diff': return { approved: true };
     default: return { value: s.text ?? true };
   }

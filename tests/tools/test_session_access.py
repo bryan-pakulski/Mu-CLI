@@ -26,7 +26,7 @@ def isolated(tmp_path, monkeypatch):
 def _snapshot(**status):
     """A snapshot where every check is OK unless overridden by id."""
     ids = ["bwrap", "userns", "seccomp", "openat2", "smoke", "pasta", "egress",
-           "toolchains", "ssh_agent", "scratch"]
+           "toolchains", "ssh_agent", "docker", "scratch"]
     checks = []
     for cid in ids:
         state, detail, fix = status.get(cid, (health.OK, "fine", ""))
@@ -43,9 +43,9 @@ def test_one_root_cause_is_listed_once_with_everything_it_turns_off():
     )
     problems = snap.problems()
     assert [p["check"] for p in problems] == ["bwrap"]
-    assert set(problems[0]["affects"]) == {"bash", "network", "ssh"}
+    assert set(problems[0]["affects"]) == {"bash", "network", "ssh", "docker"}
     assert problems[0]["command"] == "pacman -S bubblewrap"
-    assert snap.headline().startswith("Shell, network and ssh are off")
+    assert snap.headline().startswith("Shell, network, ssh and docker are off")
 
 
 def test_warnings_that_turn_nothing_off_come_after_failures():
@@ -101,6 +101,17 @@ def test_session_settings_shape_the_shell_profile(tmp_path, monkeypatch):
     assert out.env["MU_SESSION_ONLY"] == "yes" and out.env["PATH"] == "/usr/bin"
 
 
+def test_limits_switch_lifts_cpu_and_file_size_but_keeps_open_files(tmp_path):
+    profile = SandboxProfile(cwd=str(tmp_path), home_dir=str(tmp_path / "h"), rw_binds=[str(tmp_path)])
+    kept = workspace.apply_session_access(profile, session_access.SessionAccess())
+    assert kept.limits.cpu_seconds and kept.limits.file_size_mb
+    lifted = workspace.apply_session_access(
+        SandboxProfile(cwd=str(tmp_path), home_dir=str(tmp_path / "h"), rw_binds=[str(tmp_path)]),
+        session_access.SessionAccess(limits=False))
+    assert lifted.limits.cpu_seconds is None and lifted.limits.file_size_mb is None
+    assert lifted.limits.open_files == kept.limits.open_files
+
+
 def test_unconfined_switch_applies_to_its_workspace_session_only(tmp_path):
     class FC:
         folders = [str(tmp_path)]
@@ -134,3 +145,44 @@ def test_access_command_changes_settings_as_the_terminal_operator(monkeypatch):
     assert after.network is False and after.grant_minutes == 45
     assert not dispatch(session, "/access grant-minutes 0", allow_prompt=False).ok
     assert not dispatch(session, "/access nonsense", allow_prompt=False).ok
+
+
+def test_folder_modes_and_toolchains_switch_shape_the_sandbox(tmp_path):
+    rw, ro, off = (tmp_path / n for n in ("rw", "ro", "off"))
+    for d in (rw, ro, off):
+        d.mkdir()
+    profile = SandboxProfile(cwd=str(rw), home_dir=str(tmp_path / "h"),
+                             rw_binds=[str(rw), str(ro), str(off)], toolchain_binds=["/opt/tc"])
+    access = session_access.SessionAccess(folders={str(ro): "ro", str(off): "off"}, toolchains=False)
+    out = workspace.apply_session_access(profile, access)
+    assert out.rw_binds == [os.path.realpath(rw)] or out.rw_binds == [str(rw)]
+    assert os.path.realpath(ro) in out.ro_binds
+    assert os.path.realpath(off) not in out.ro_binds and str(off) not in out.rw_binds
+
+
+def test_defaults_apply_to_every_session_and_a_session_can_override_them():
+    session_access.set_defaults(session_access.SessionAccess(network=False, ssh=False), actor=OPERATOR)
+    assert session_access.get("fresh").network is False and session_access.get("fresh").ssh is False
+    session_access.set_for("dev", session_access.SessionAccess(network=True, ssh=False), actor=OPERATOR)
+    assert session_access.get("dev").network is True
+    with pytest.raises(grants.GrantError):
+        session_access.set_defaults(session_access.SessionAccess(), actor="ai:agent")
+
+
+def test_shell_off_refuses_to_run_and_ssh_off_refuses_grants(tmp_path):
+    from types import SimpleNamespace
+
+    from mu.sandbox import runner
+    from mu.tools.sandbox.handlers import request_access
+
+    session_access.set_for("dev", session_access.SessionAccess(bash=False, ssh=False), actor=OPERATOR)
+
+    class FC:
+        folders = [str(tmp_path)]
+        grant_scope = "dev"
+
+    with pytest.raises(runner.SandboxUnavailable):
+        workspace.shell_profile(FC(), "workspace", str(tmp_path))
+    context = SimpleNamespace(folder_context=FC(), session_type="workspace")
+    refused = request_access({"kind": "ssh", "reason": "push", "wait_seconds": 0}, context)
+    assert refused["ok"] is False and refused["error_code"] == "grant_refused"

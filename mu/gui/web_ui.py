@@ -336,6 +336,7 @@ class WebUI(BaseUI):
         risk=None,
         display_args=None,
         approval_policy="default",
+        grant_minutes=None,
         **_kwargs,
     ):
         # Fields an approval preview added (the command a tool will run, a PoC
@@ -353,15 +354,23 @@ class WebUI(BaseUI):
                 "risk": risk,
                 "approval_policy": approval_policy,
                 "requires_desktop": tool_name in {"verify_security_proof", "verify_remediation"},
+                # An access grant: the card lets the person set how long it lasts.
+                "grant_minutes": grant_minutes,
             }
         )
         if isinstance(result, dict) and result.get("cancelled"):
             return {"approved": False, "remember": False}
         if isinstance(result, dict):
-            return {
+            answer = {
                 "approved": bool(result.get("approved", False)),
                 "remember": bool(result.get("remember", False)),
             }
+            if grant_minutes and result.get("minutes"):
+                try:
+                    answer["minutes"] = max(1, min(int(grant_minutes["max"]), int(result["minutes"])))
+                except (TypeError, ValueError):
+                    pass
+            return answer
         return {"approved": False, "remember": False}
 
     def run_quiz(self, questions):

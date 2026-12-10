@@ -82,6 +82,11 @@ function archivedWhen(f: SessionFamily): number {
   return Math.max(Number(f.session.archived_at) || 0, ...f.threads.map(t => Number(t.archived_at) || 0));
 }
 
+/** When the conversation last moved: the last message, or the file time from older servers. */
+export function activeAt(s: { last_active_unix?: number; modified_unix?: number }): number {
+  return s.last_active_unix || s.modified_unix || 0;
+}
+
 export function groupFamilies(families: readonly SessionFamily[]): SessionGroup[] {
   const active: SessionFamily[] = [];
   const archived: SessionFamily[] = [];
@@ -341,7 +346,7 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
     const state = waiting ? 'needs you' : session.is_busy ? 'working' : '';
     const rows = [
       <DrawerRow key={session.name} testID={`session-${session.name}`} status={sessionSign(session, active, needsYou)}
-        title={session.name} toggle={toggle} selected={active} when={relativeTime(session.modified_unix) || undefined}
+        title={session.name} toggle={toggle} selected={active} when={relativeTime(activeAt(session)) || undefined}
         sub={switching === session.name ? 'Opening…' : [session.session_type || 'workspace', family.length ? `${family.length} thread${family.length === 1 ? '' : 's'}` : '', state].filter(Boolean).join(' · ')}
         accessibilityLabel={`${session.name}${active ? ', open' : ''}${waiting ? ', needs you' : session.is_busy ? ', working' : ''}`}
         onPress={() => void open(session.name)} onLongPress={() => sessionMenu(session)} />,
@@ -358,7 +363,7 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
         <DrawerRow key={child.name} testID={`thread-${child.name}`} thread
           status={roster && !childWaiting ? threadSign(roster.status) : sessionSign(child, open_, needsYou)}
           title={title} selected={open_}
-          when={[unread > 0 ? `${unread} new` : '', relativeTime(child.modified_unix)].filter(Boolean).join(' · ') || undefined}
+          when={[unread > 0 ? `${unread} new` : '', relativeTime(activeAt(child))].filter(Boolean).join(' · ') || undefined}
           sub={switching === child.name ? 'Opening…' : [childState, roster?.current_goal].filter(Boolean).join(' · ')}
           accessibilityLabel={`${title}, thread of ${session.name}${open_ ? ', open' : ''}${childState ? `, ${childState}` : ''}${unread ? `, ${unread} unread` : ''}`}
           onPress={() => void open(child.name)} onLongPress={() => threadMenu(child)} />

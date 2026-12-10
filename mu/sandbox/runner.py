@@ -13,10 +13,12 @@ When bwrap, user namespaces or seccomp are unavailable, :func:`run` raises
 
 from __future__ import annotations
 
+import json
 import os
 import resource
 import shutil
 import base64
+import hashlib
 import subprocess
 import threading
 from dataclasses import dataclass
@@ -208,6 +210,14 @@ def build_argv(profile: SandboxProfile, command: str, *, seccomp_fd: int) -> Lis
     for path in ETC_RO_PATHS:
         argv += ["--ro-bind-try", path, path]
     argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    if profile.pci_devices:
+        from mu.sandbox.devices import access_for
+
+        devices = access_for(profile.pci_devices)
+        for node in devices.dev_nodes:
+            argv += ["--dev-bind", node, node]
+        for path in devices.sys_ro:
+            argv += ["--ro-bind", path, path]
     argv += ["--bind", profile.home_dir, profile.host_home]
     for path in profile.rw_binds:
         argv += ["--bind", path, path]
@@ -267,6 +277,10 @@ def _egress_argv(profile: SandboxProfile, command: str, seccomp_fd: int):
     # Sandbox DNS goes to pasta's forwarder, not the host resolver (which may be private).
     bwrap_end = inner.index("--proc")
     inner[bwrap_end:bwrap_end] = ["--ro-bind", _sandbox_resolv_conf(DNS_ADDRESS), "/etc/resolv.conf"]
+    if profile.host_aliases:
+        # Granted LAN hosts resolve to the sandbox's loopback, where pasta forwards the port.
+        bwrap_end = inner.index("--proc")
+        inner[bwrap_end:bwrap_end] = ["--ro-bind", _sandbox_hosts(profile.host_aliases), "/etc/hosts"]
     forwards = [f"{ns}:{host}" for ns, host in profile.forward_ports] or ["none"]
     tcp_ns = [arg for spec in forwards for arg in ("-T", spec)]
     argv = [pasta, "--config-net", "--quiet", "--no-map-gw", "-4",
@@ -275,6 +289,33 @@ def _egress_argv(profile: SandboxProfile, command: str, seccomp_fd: int):
             "/bin/bash", "-c", _EGRESS_SHIM, "mu-sandbox", _NETNS_SETUP,
             base64.b64encode(bpf).decode(), *inner]
     return argv, ()
+
+
+def _sandbox_hosts(aliases: List[str]) -> str:
+    """An /etc/hosts mapping granted host names to the sandbox's own loopback."""
+    lines = ["127.0.0.1 localhost", "::1 localhost", *(f"127.0.0.1 {name}" for name in sorted(set(aliases)))]
+    return _control_file("sandbox-hosts-" + hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12],
+                         "\n".join(lines) + "\n")
+
+
+def _control_file(name: str, content: str) -> str:
+    """A small world-readable file in Mu's control state, rewritten only when it changes."""
+    from mu.sandbox.optins import control_dir
+
+    path = os.path.join(control_dir(), name)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            if handle.read() == content:
+                return path
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(content)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    return path
 
 
 def _sandbox_resolv_conf(dns_address: str) -> str:
@@ -320,22 +361,27 @@ def denylisted_beneath(roots: Iterable[str]) -> Tuple[List[str], List[str]]:
     return files, dirs
 
 
-def _apply_limits(profile: SandboxProfile):
+# Resource limits are set by a fresh interpreter that then execs the sandbox, never in a
+# preexec_fn: the GUI is heavily threaded (CUDA, jemalloc, tokenizer pools), and Python code
+# run between fork and exec can deadlock on a lock another thread held at fork time.
+_LIMITS_LAUNCHER = (
+    "import json, os, resource, sys\n"
+    "for name, value in json.loads(sys.argv[1]).items():\n"
+    "    resource.setrlimit(getattr(resource, name), (value, value))\n"
+    "os.execv(sys.argv[2], sys.argv[2:])\n"
+)
+
+
+def _limits_prefix(profile: SandboxProfile) -> List[str]:
     limits = profile.limits
-
-    def preexec() -> None:
-        if limits.cpu_seconds:
-            resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_seconds, limits.cpu_seconds))
-        if limits.file_size_mb:
-            size = limits.file_size_mb * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
-        resource.setrlimit(resource.RLIMIT_NOFILE, (limits.open_files, limits.open_files))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        if limits.address_space_mb:
-            space = limits.address_space_mb * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (space, space))
-
-    return preexec
+    values = {"RLIMIT_NOFILE": limits.open_files, "RLIMIT_CORE": 0}
+    if limits.cpu_seconds:
+        values["RLIMIT_CPU"] = limits.cpu_seconds
+    if limits.file_size_mb:
+        values["RLIMIT_FSIZE"] = limits.file_size_mb * 1024 * 1024
+    if limits.address_space_mb:
+        values["RLIMIT_AS"] = limits.address_space_mb * 1024 * 1024
+    return ["/usr/bin/python3", "-I", "-c", _LIMITS_LAUNCHER, json.dumps(values)]
 
 
 def spawn(profile: SandboxProfile, command: str, **popen_kwargs) -> subprocess.Popen:
@@ -353,12 +399,11 @@ def spawn(profile: SandboxProfile, command: str, **popen_kwargs) -> subprocess.P
         else:
             argv, pass_fds = build_argv(profile, command, seccomp_fd=seccomp_fd), (seccomp_fd,)
         return subprocess.Popen(
-            argv,
+            [*_limits_prefix(profile), *argv],
             stdin=subprocess.DEVNULL,
             start_new_session=True,
             pass_fds=pass_fds,
             env={"PATH": DEFAULT_PATH},
-            preexec_fn=_apply_limits(profile),
             **popen_kwargs,
         )
     finally:

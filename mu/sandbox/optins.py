@@ -34,9 +34,11 @@ class OptInError(ValueError):
 class WorkspaceOptIns:
     env: List[str] = field(default_factory=list)
     ro_paths: List[str] = field(default_factory=list)
+    # PCI addresses (mu/sandbox/devices.py): GPUs and accelerators the sandbox may use.
+    pci_devices: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {"env": list(self.env), "ro_paths": list(self.ro_paths)}
+        return {"env": list(self.env), "ro_paths": list(self.ro_paths), "pci_devices": list(self.pci_devices)}
 
 
 def control_dir() -> str:
@@ -84,7 +86,17 @@ def validate(optins: WorkspaceOptIns) -> WorkspaceOptIns:
             raise OptInError(f"refusing to expose a secret location: {path} ({reason or 'credential directory'})")
         if path not in paths:
             paths.append(path)
-    return WorkspaceOptIns(env=env, ro_paths=paths)
+    from mu.sandbox.devices import DeviceError, normalize
+
+    pci: List[str] = []
+    for raw in optins.pci_devices:
+        try:
+            address = normalize(raw)
+        except DeviceError as exc:
+            raise OptInError(str(exc)) from exc
+        if address not in pci:
+            pci.append(address)
+    return WorkspaceOptIns(env=env, ro_paths=paths, pci_devices=pci)
 
 
 # Set by the sandbox itself, so offering them as opt-ins would only confuse.
@@ -136,7 +148,8 @@ def load_all() -> Dict[str, WorkspaceOptIns]:
     except FileNotFoundError:
         return {}
     return {
-        folder: WorkspaceOptIns(env=list(v.get("env", [])), ro_paths=list(v.get("ro_paths", [])))
+        folder: WorkspaceOptIns(env=list(v.get("env", [])), ro_paths=list(v.get("ro_paths", [])),
+                                pci_devices=list(v.get("pci_devices", [])))
         for folder, v in (raw or {}).items()
     }
 
@@ -146,7 +159,7 @@ def set_for(folder: str, optins: WorkspaceOptIns) -> WorkspaceOptIns:
     clean = validate(optins)
     with _LOCK:
         data = {k: v.to_dict() for k, v in load_all().items()}
-        if clean.env or clean.ro_paths:
+        if clean.env or clean.ro_paths or clean.pci_devices:
             data[_key(folder)] = clean.to_dict()
         else:
             data.pop(_key(folder), None)
@@ -167,6 +180,7 @@ def for_folders(folders: Iterable[str]) -> WorkspaceOptIns:
         if entry:
             merged.env += [n for n in entry.env if n not in merged.env]
             merged.ro_paths += [p for p in entry.ro_paths if p not in merged.ro_paths]
+            merged.pci_devices += [d for d in entry.pci_devices if d not in merged.pci_devices]
     return validate(merged)
 
 

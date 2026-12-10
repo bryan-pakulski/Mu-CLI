@@ -16,7 +16,7 @@ jest.mock('../../store/connection', () => {
 const view = {
   session: 'MuNet',
   folders: ['/home/u/MuNet'],
-  settings: { network: true, env: [], ro_paths: [], grant_minutes: null, unconfined: false },
+  settings: { network: true, env: [], ro_paths: [], grant_minutes: null, pci_devices: [], limits: true, unconfined: false },
   health: {
     status: 'fail',
     headline: 'Network is off. Fix below, then check again.',
@@ -50,6 +50,7 @@ jest.mock('../../api/sandbox', () => {
     accessApi: {
       get: () => mockGet(),
       save: (s: string, patch: Record<string, unknown>) => mockSave(s, patch),
+      devices: async () => [{ address: '0000:04:00.0', name: 'GeForce RTX 3060', driver: 'nvidia', usable: true }],
       subscribe: () => ({ close: jest.fn() }),
     },
     sandboxApi: { ...actual.sandboxApi, run: () => mockRun(), subscribe: () => ({ close: jest.fn() }) },
@@ -76,7 +77,8 @@ it('leads with the plain health sentence and one row per problem', async () => {
   const ui = await renderScreen();
   expect(ui.getByTestId('access-headline').props.children).toBe('Network is off. Fix below, then check again.');
   expect(ui.getByTestId('access-problem-pasta')).toBeTruthy();
-  expect(ui.getByTestId('access-cap-network')).toBeTruthy();
+  expect(ui.getByTestId('access-folders')).toBeTruthy();
+  expect(ui.getByTestId('access-network').props.value).toBe(true);
 });
 
 it('checks again from the session screen', async () => {

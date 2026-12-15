@@ -13,7 +13,8 @@ import base64
 import json
 from typing import Any, Dict, Iterator, List, Optional
 
-from .base import REPLAY_CURRENT_TURN, Message, StreamEvent, ToolDefinition, project_replay, tool_result_json
+from .base import (REPLAY_CURRENT_TURN, Message, StreamEvent, ToolDefinition, pair_tool_rounds, project_replay,
+                   tool_result_json)
 
 REASONING_MARKER = "openai_reasoning"
 
@@ -57,6 +58,7 @@ def build_input(provider, messages: List[Message]) -> List[Dict[str, Any]]:
     items from earlier turns, so sending them is pure request size (``project_replay``)."""
     items: List[Dict[str, Any]] = []
     messages = project_replay(messages, getattr(provider, "replay_scope", REPLAY_CURRENT_TURN))
+    messages = pair_tool_rounds(messages)
     for message in messages:
         if message.role == "tool":
             for part in message.parts:
@@ -65,7 +67,7 @@ def build_input(provider, messages: List[Message]) -> List[Dict[str, Any]]:
                 payload = part.tool_result
                 if isinstance(payload, (dict, list)):
                     payload = tool_result_json(payload)
-                items.append({"type": "function_call_output", "call_id": part.tool_call_id or part.tool_name or "",
+                items.append({"type": "function_call_output", "call_id": part.tool_call_id,
                               "output": str(payload if payload is not None else "")})
             continue
         if message.role == "assistant":
@@ -79,7 +81,7 @@ def build_input(provider, messages: List[Message]) -> List[Dict[str, Any]]:
                     if item not in reasoning:
                         reasoning.append(item)
                 args = part.tool_args if isinstance(part.tool_args, dict) else {}
-                calls.append({"type": "function_call", "call_id": part.tool_call_id or part.tool_name or "",
+                calls.append({"type": "function_call", "call_id": part.tool_call_id,
                               "name": part.tool_name or "", "arguments": json.dumps(args, sort_keys=True)})
             items.extend(reasoning)
             if text.strip():

@@ -99,16 +99,65 @@ def test_explicit_ids_support_reordered_same_name_results_and_are_never_guessed(
     wire = converter()._convert_messages(project(history))
     assert_pairs(wire)
     assert [m['tool_call_id'] for m in wire[1:]] == ['b', 'a']
+    # A result naming no open call is never re-labelled: 'a' is answered as interrupted and the
+    # result stays visible as user text after the round.
     history[-1]['parts'][0]['tool_call_id'] = 'wrong-explicit-id'
-    assert converter()._convert_messages(project(history))[-1]['tool_call_id'] == 'wrong-explicit-id'
+    wire = converter()._convert_messages(project(history))
+    assert_pairs(wire)
+    assert 'wrong-explicit-id' not in json.dumps(wire)
+    assert wire[-1]['role'] == 'user' and "[Result of tool 'read_file']" in wire[-1]['content']
 
 
 def test_missing_result_id_never_guesses_between_same_name_calls_or_orphans():
     ambiguous = [call(), result()]
     ambiguous[0]['parts'].extend(call()['parts'])
     for history in [ambiguous, [result()]]:
-        with pytest.raises(ValueError, match='Cannot pair a tool result without an ID'):
-            converter()._convert_messages(project(history))
+        wire = converter()._convert_messages(project(history))
+        assert_pairs(wire)
+        # The unpairable result stays visible as user text; no call is credited with it.
+        assert wire[-1]['role'] == 'user' and "[Result of tool 'read_file']" in wire[-1]['content']
+        assert all('saved-result' not in str(m.get('content')) for m in wire if m['role'] == 'tool')
+
+
+def responses_pairs(items):
+    calls, answered = set(), set()
+    for item in items:
+        if item.get('type') == 'function_call':
+            assert item['call_id'] and item['call_id'] not in calls
+            calls.add(item['call_id'])
+        elif item.get('type') == 'function_call_output':
+            assert item['call_id'] in calls and item['call_id'] not in answered
+            answered.add(item['call_id'])
+    assert calls == answered
+
+
+SWITCHED_HISTORIES = {
+    # An interrupt answers nothing and adds a 'system' result (any provider).
+    'interrupted': [call(cid='toolu_1'), {'role': 'tool', 'parts': [
+        {'type': 'tool_result', 'tool_name': 'system', 'tool_result': 'User interrupted execution.'}]},
+        {'role': 'user', 'parts': [{'type': 'text', 'text': 'go on'}]}],
+    # Providers that issue no IDs (older Gemini, jobs): two same-name calls, results unlabelled.
+    'no ids': [{'role': 'assistant', 'parts': call('bash')['parts'] + call('bash')['parts']},
+               result('bash'), result('bash')],
+    # The same provider ID reused across turns.
+    'repeated id': [call(cid='gemini_call_0'), result(cid='gemini_call_0'),
+                    call(cid='gemini_call_0'), result(cid='gemini_call_0')],
+    # Compaction dropped the call but kept its result.
+    'orphan result': [{'role': 'user', 'parts': [{'type': 'text', 'text': 'hi'}]}, result(cid='toolu_gone')],
+}
+
+
+@pytest.mark.parametrize('shape', SWITCHED_HISTORIES)
+def test_histories_from_other_providers_are_valid_openai_requests(shape):
+    """Switching to OpenAI mid-session: every call answered once by ID, in both APIs."""
+    from providers import openai_responses
+
+    history = copy.deepcopy(SWITCHED_HISTORIES[shape])
+    before = copy.deepcopy(history)
+    messages = project(history)
+    assert_pairs(converter()._convert_messages(messages))
+    responses_pairs(openai_responses.build_input(converter(), messages))
+    assert history == before
 
 
 def test_generated_ids_do_not_collide_with_explicit_ids():

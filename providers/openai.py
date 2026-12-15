@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from openai import OpenAI
 
 from .base import (
+    pair_tool_rounds,
     tool_result_json,
     CacheHint,
     FileReference,
@@ -285,12 +286,10 @@ class OpenAIProvider(LLMProvider):
         """
 
         out: List[Dict[str, Any]] = []
-        # Some saved histories/providers omit IDs. Repair only unambiguous
-        # call/result pairs in this projection; never rewrite durable history
-        # or replace an explicit provider-issued ID.
-        used_ids = {p.tool_call_id for m in messages for p in m.parts if p.tool_call_id}
-        pending_calls: Dict[str, str] = {}
-        for message_index, msg in enumerate(messages):
+        # Saved histories (interrupts, other providers, compaction) can leave calls unanswered,
+        # IDs missing or repeated, or results without a call; pair them in this projection.
+        messages = pair_tool_rounds(messages)
+        for msg in messages:
             if msg.role == "tool":
                 # Emit one OpenAI tool message per tool_result part. OpenAI
                 # requires a tool_call_id to match the originating call.
@@ -299,13 +298,6 @@ class OpenAIProvider(LLMProvider):
                     if part.type != "tool_result":
                         continue
                     call_id = part.tool_call_id
-                    if not call_id:
-                        matches = [cid for cid, name in pending_calls.items() if name == part.tool_name]
-                        if len(matches) != 1:
-                            raise ValueError("Cannot pair a tool result without an ID: expected exactly one "
-                                             f"unanswered call to {part.tool_name!r}, found {len(matches)}.")
-                        call_id = matches[0]
-                    pending_calls.pop(call_id, None)
                     payload = part.tool_result
                     if isinstance(payload, (dict, list)):
                         payload = tool_result_json(payload)
@@ -340,11 +332,6 @@ class OpenAIProvider(LLMProvider):
             role = "user" if msg.role == "user" else "assistant" if msg.role == "assistant" else msg.role
             text_chunks: List[Dict[str, Any]] = []
             tool_calls: List[Dict[str, Any]] = []
-            if role != "tool":
-                # A result can only belong to the immediately preceding call
-                # batch, never to an unrelated older turn with the same name.
-                pending_calls.clear()
-
             for part in msg.parts:
                 if part.type == "text" and part.text:
                     text_chunks.append({"type": "text", "text": part.text})
@@ -381,12 +368,6 @@ class OpenAIProvider(LLMProvider):
                 elif part.type == "tool_call" and role == "assistant":
                     args = part.tool_args or {}
                     call_id = part.tool_call_id
-                    if not call_id:
-                        call_id = f"call_mucli_{message_index}_{len(tool_calls)}"
-                        while call_id in used_ids:
-                            call_id += "_"
-                    used_ids.add(call_id)
-                    pending_calls[call_id] = part.tool_name or ""
                     tool_calls.append(
                         {
                             "id": call_id,

@@ -155,6 +155,96 @@ def project_replay(messages: List["Message"], scope: str) -> List["Message"]:
     return out
 
 
+INTERRUPTED_RESULT = "No result was returned for this tool call (it was interrupted before it completed)."
+
+
+def pair_tool_rounds(messages: List["Message"]) -> List["Message"]:
+    """``messages`` with every tool call answered exactly once, by ID, before the next turn.
+
+    APIs that pair calls and results by ID (OpenAI Chat Completions and Responses) reject a
+    request when a call is unanswered, an ID repeats, or a result names no open call. Saved
+    histories break all three: an interrupt leaves calls unanswered plus a ``system`` result,
+    providers that issue no IDs (older Gemini, Ollama, jobs) leave calls without one, and
+    compaction can drop a call but keep its result. In this projection:
+
+    * a call without an ID gets one, unique in the request and stable across requests;
+    * a result without an ID is paired only with the single open call of its tool name;
+    * a result that can't be paired (no open call, or ambiguous) becomes user text after the
+      round, so its content stays visible and nothing is guessed;
+    * calls still open when the next turn starts are answered with an "interrupted" result.
+
+    Returns new ``Message`` objects; the inputs (``session.history``) are never mutated.
+    """
+    import dataclasses
+
+    used = {p.tool_call_id for m in messages for p in m.parts if p.tool_call_id}
+    seen: set = set()  # call IDs already sent in this request
+    out: List[Message] = []
+    pending: Dict[str, tuple] = {}  # open call id on the wire -> (tool name, id in history)
+    orphans: List[MessagePart] = []
+
+    def close_round() -> None:
+        if pending:
+            out.append(Message(role="tool", parts=[
+                MessagePart(type="tool_result", tool_name=name, tool_call_id=cid,
+                            tool_result=INTERRUPTED_RESULT)
+                for cid, (name, _) in pending.items()]))
+            pending.clear()
+        if orphans:
+            out.append(Message(role="user", parts=list(orphans)))
+            orphans.clear()
+
+    for index, message in enumerate(messages):
+        if message.role == "tool":
+            paired: List[MessagePart] = []
+            for part in message.parts:
+                if part.type != "tool_result":
+                    continue
+                if part.tool_call_id:
+                    matches = [c for c, (_, original) in pending.items() if original == part.tool_call_id]
+                else:
+                    matches = [c for c, (name, _) in pending.items() if name == part.tool_name]
+                if len(matches) == 1 or (part.tool_call_id and matches):
+                    cid = matches[0]
+                    pending.pop(cid)
+                    paired.append(part if part.tool_call_id == cid
+                                  else dataclasses.replace(part, tool_call_id=cid))
+                    continue
+                payload = part.tool_result
+                if isinstance(payload, (dict, list)):
+                    payload = tool_result_json(payload)
+                orphans.append(MessagePart(
+                    type="text", text=f"[Result of tool '{part.tool_name or 'tool'}']\n"
+                                      f"{payload if payload is not None else ''}"))
+                orphans.extend(MessagePart(type="media_input", media=m)
+                               for m in (part.media_inputs or []))
+            if paired:
+                out.append(Message(role="tool", parts=paired))
+            continue
+        close_round()
+        if message.role != "assistant":
+            out.append(message)
+            continue
+        parts = []
+        for number, part in enumerate(message.parts):
+            if part.type == "tool_call":
+                original = part.tool_call_id
+                cid = original
+                if not cid or cid in seen:
+                    cid = f"call_mucli_{index}_{number}"
+                    while cid in used or cid in seen:
+                        cid += "_"
+                    used.add(cid)
+                    part = dataclasses.replace(part, tool_call_id=cid)
+                seen.add(cid)
+                pending[cid] = (part.tool_name or "", original)
+            parts.append(part)
+        out.append(Message(role=message.role, parts=parts)
+                   if any(a is not b for a, b in zip(parts, message.parts)) else message)
+    close_round()
+    return out
+
+
 @dataclass
 class CacheHint:
     """Optional hint to the provider about which prompt content should be cached.

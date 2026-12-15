@@ -1,5 +1,6 @@
 *.db
 __pycache__/
+*.py[co]
 .pytest_cache/
 .ruff_cache/
 .mu_cli/
@@ -8,4 +9,17 @@ __pycache__/
 .mu/
 
 build/
+dist/
 mucli.egg-info/
+*.whl
+mucli-node.pyz
+
+# Android packages, signatures, checksums and build metadata copied out of build/
+*.apk
+*.apk.*
+*.apks
+*.apks.*
+*.aab
+*.aab.*
+output-metadata.json
+kotlin-tooling-metadata.json

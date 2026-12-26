@@ -46,7 +46,7 @@ def test_sandbox_optins_lists_each_workspace_read_only(tmp_path, monkeypatch):
     result = dispatch(None, "/sandbox optins", allow_prompt=False)
     assert result.ok
     entry = result.data["workspaces"][os.path.realpath(ws)]
-    assert entry == {"env": ["MU_ORCH_URL"], "ro_paths": [os.path.realpath(shared)]}
+    assert entry == {"env": ["MU_ORCH_URL"], "ro_paths": [os.path.realpath(shared)], "pci_devices": []}
     # Listing only: the terminal has no way to change opt-ins.
     refused = dispatch(None, f"/sandbox optins set {ws}", allow_prompt=False)
     assert not refused.ok and "usage" in refused.message

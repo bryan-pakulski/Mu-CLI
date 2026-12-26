@@ -33,6 +33,7 @@
     var SPRITE = '/static/icons/wash.svg#i-';
     var SETTLE_MS = 1200;
     var PREVIEW_LINES = 20;
+    var RECENT_ITEMS = 60;   // rows a long list shows before "Show earlier"
     var registry = new Map();
 
     function esc(value) {
@@ -348,7 +349,7 @@
             + '<span class="w-toolcard__kind">' + esc(label) + '</span>'
             + (target ? '<span class="w-toolcard__target">' + esc(target) + '</span>' : '<span class="w-toolcard__target">' + esc(card.name) + '</span>')
             + (card.meta ? '<span class="w-toolcard__meta">' + esc(card.meta) + '</span>' : '')
-            + '<span class="w-toolcard__time">' + esc(isFinite(duration) ? formatDuration(duration) : '') + '</span>'
+            + '<span class="w-toolcard__time"' + (state === 'running' && card.startedAt && card.duration == null ? ' data-tc-since="' + Number(card.startedAt) + '"' : '') + '>' + esc(isFinite(duration) ? formatDuration(duration) : '') + '</span>'
             + '<span class="w-toolcard__chevron" aria-hidden="true">›</span>'
             + '</button>';
         if (open) {
@@ -489,10 +490,30 @@
                 + '<span class="w-toolsummary__label">' + esc(sum.text) + '</span>'
                 + (sum.failed ? '<span class="w-toolsummary__failed">' + sum.failed + ' failed</span>' : '')
                 + '</button>'
-                + (open ? '<div class="w-toolsummary__body">' + renderItems(items, options) + '</div>' : '')
+                + (open ? '<div class="w-toolsummary__body">' + renderRecent(items, options) + '</div>' : '')
                 + '</div>';
         }
-        return '<div class="w-toollist">' + renderItems(items, options) + '</div>';
+        return '<div class="w-toollist">' + renderRecent(items, options) + '</div>';
+    }
+
+    /* A long turn re-renders on every event, so only its newest rows are built
+     * until the reader asks for more. The count lives on the first item's source. */
+    function renderRecent(items, options) {
+        var source = items[0].source;
+        var limit = RECENT_ITEMS + (Number(source && source.earlierShown) || 0);
+        var hidden = items.length - limit;
+        if (hidden <= 0) return renderItems(items, options);
+        var id = 'earlier:' + items[0].id;
+        registry.set(id, source);
+        return '<button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-tc-earlier="' + esc(id) + '">'
+            + 'Show earlier (' + hidden + ')</button>' + renderItems(items.slice(hidden), options);
+    }
+
+    /* Running timers advance in place; the list itself re-renders only when its events change. */
+    function tickTimers(root, now) {
+        (root || document).querySelectorAll('[data-tc-since]').forEach(function (el) {
+            el.textContent = formatDuration(now - Number(el.getAttribute('data-tc-since')));
+        });
     }
 
     /* Sub-agent action → card. The action object is the reactive source, so
@@ -523,6 +544,12 @@
     document.addEventListener('click', function (event) {
         var target = event.target;
         if (!target || !target.closest) return;
+        var earlier = target.closest('[data-tc-earlier]');
+        if (earlier) {
+            var head = registry.get(earlier.getAttribute('data-tc-earlier'));
+            if (head) head.earlierShown = (Number(head.earlierShown) || 0) + RECENT_ITEMS;
+            return;
+        }
         var more = target.closest('[data-tc-more]');
         if (more) {
             var src = registry.get(more.getAttribute('data-tc-more'));
@@ -558,6 +585,7 @@
         renderToolCards: renderToolCards,
         subagentActionCard: subagentActionCard,
         formatDuration: formatDuration,
+        tickTimers: tickTimers,
         SETTLE_MS: SETTLE_MS,
     };
     window.WashToolCard = api;

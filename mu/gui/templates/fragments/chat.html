@@ -144,7 +144,7 @@
                                 <!-- Inside the activity row every step is listed; only the live trace animates. -->
                                 <template x-if="ct.role === 'trace'">
                                     <div class="trace w-trace" :class="{ running: $store.chat.isActiveTrace(ct) }"
-                                         x-html="renderToolCards(ct.events, { running: $store.chat.isActiveTrace(ct), now: $store.chat.isActiveTrace(ct) ? $store.chat.clock : 0, expanded: true })"></div>
+                                         x-html="renderToolCards(ct.events, { running: $store.chat.isActiveTrace(ct), expanded: true })"></div>
                                 </template>
                                 <template x-if="ct.role === 'diff'">
                                     <div class="w-msg w-msg--diff" data-role="diff" x-html="WashDiff.renderDiffHTML(ct.unified, { maxLines: 60, collapsed: true })"></div>
@@ -187,7 +187,7 @@
             <!-- live / historical trace: tool cards, thinking, notes (G§9.8) -->
             <template x-if="t.role === 'trace'">
                 <div class="trace w-trace" :class="{ open: t.open, running: $store.chat.isActiveTrace(t) }"
-                     x-html="renderToolCards(t.events, { running: $store.chat.isActiveTrace(t), now: $store.chat.isActiveTrace(t) ? $store.chat.clock : 0 })"></div>
+                     x-html="renderToolCards(t.events, { running: $store.chat.isActiveTrace(t) })"></div>
             </template>
 
             <!-- proposed change (`diff` event) through the shared diff view -->

@@ -22,11 +22,13 @@ from ..memory_snapshot import (
     get_context_timeline,
 )
 
+# Plain `def` routes: each walks the whole history, so FastAPI runs them in its
+# threadpool instead of blocking the event loop for every session.
 router = APIRouter()
 
 
 @router.get("/state")
-async def get_memory_state(
+def get_memory_state(
     cols: int = 128,
     rows: int = 128,
     session: Any = Depends(require_session),
@@ -44,7 +46,7 @@ async def get_memory_state(
 
 
 @router.get("/timeline")
-async def get_memory_timeline(
+def get_memory_timeline(
     limit: int = Query(default=240, ge=1, le=360),
     session: Any = Depends(require_session),
 ) -> Dict[str, Any]:
@@ -57,7 +59,7 @@ async def get_memory_timeline(
 
 
 @router.get("/turns")
-async def get_turn_analysis(
+def get_turn_analysis(
     limit: int = Query(default=200, ge=1, le=1000),
     session: Any = Depends(require_session),
 ) -> Dict[str, Any]:
@@ -69,7 +71,7 @@ async def get_turn_analysis(
 
 
 @router.get("/content")
-async def get_memory_layer_content(
+def get_memory_layer_content(
     layer: str = "",
     session: Any = Depends(require_session),
 ) -> Dict[str, Any]:
@@ -132,7 +134,7 @@ async def get_memory_layer_content(
 
 
 @router.get("/cell")
-async def get_memory_cell(
+def get_memory_cell(
     layer: str = "",
     cols: int = 128,
     rows: int = 128,

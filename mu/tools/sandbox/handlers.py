@@ -23,41 +23,6 @@ def _error(code: str, message: str) -> dict[str, Any]:
     return {"ok": False, "error_code": code, "message": message, "data": {}}
 
 
-@tool(
-    name="request_access",
-    description=(
-        "Ask the operator for temporary access outside this session's sandbox: a host folder "
-        "(kind=path, target=folder, mode=ro|rw), the SSH agent with read-only ssh config "
-        "(kind=ssh; private keys are never shared), a local port (kind=port, target=port), "
-        "one host on the local network (kind=host, target=host:port, e.g. a LAN git server) or "
-        "the Docker engine (kind=docker; root-equivalent on the host, so ask only when the task "
-        "needs containers). "
-        "Every grant expires (default 15 min, max 8 h). Only the operator can approve, narrow "
-        "or deny it; you cannot approve your own request. Waits up to wait_seconds for the "
-        "decision, then returns the grant's status. Approved access applies to the next command."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "kind": {"type": "string", "enum": list(grants.KINDS)},
-            "target": {"type": "string", "description": "Folder path, port number, or host:port. Ignored for ssh and docker."},
-            "mode": {"type": "string", "enum": list(grants.MODES), "default": "ro",
-                     "description": "Folders only: ro (default) or rw."},
-            "duration_minutes": {"type": "integer", "minimum": 1, "maximum": grants.MAX_SECONDS // 60,
-                                 "description": "How long the access is needed (default 15)."},
-            "reason": {"type": "string", "description": "Why the access is needed; shown to the operator."},
-            "wait_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECONDS,
-                             "default": DEFAULT_WAIT_SECONDS},
-        },
-        "required": ["kind", "reason"],
-    },
-    # Filing a request changes nothing on the host; the operator's decision is the gate.
-    requires_approval=False,
-    execution_kind="coordination",
-    preview_policy="none",
-    server_policy="session_only",
-    group="sandbox",
-)
 def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
     """Put the request in front of the person, through the session's approval prompt.
 
@@ -101,6 +66,41 @@ def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
     return grants.STORE.get(grant.id) or grant
 
 
+@tool(
+    name="request_access",
+    description=(
+        "Ask the operator for temporary access outside this session's sandbox: a host folder "
+        "(kind=path, target=folder, mode=ro|rw), the SSH agent with read-only ssh config "
+        "(kind=ssh; private keys are never shared), a local port (kind=port, target=port), "
+        "one host on the local network (kind=host, target=host:port, e.g. a LAN git server) or "
+        "the Docker engine (kind=docker; root-equivalent on the host, so ask only when the task "
+        "needs containers). "
+        "Every grant expires (default 15 min, max 8 h). Only the operator can approve, narrow "
+        "or deny it; you cannot approve your own request. Waits up to wait_seconds for the "
+        "decision, then returns the grant's status. Approved access applies to the next command."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": list(grants.KINDS)},
+            "target": {"type": "string", "description": "Folder path, port number, or host:port. Ignored for ssh and docker."},
+            "mode": {"type": "string", "enum": list(grants.MODES), "default": "ro",
+                     "description": "Folders only: ro (default) or rw."},
+            "duration_minutes": {"type": "integer", "minimum": 1, "maximum": grants.MAX_SECONDS // 60,
+                                 "description": "How long the access is needed (default 15)."},
+            "reason": {"type": "string", "description": "Why the access is needed; shown to the operator."},
+            "wait_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECONDS,
+                             "default": DEFAULT_WAIT_SECONDS},
+        },
+        "required": ["kind", "reason"],
+    },
+    # Filing a request changes nothing on the host; the operator's decision is the gate.
+    requires_approval=False,
+    execution_kind="coordination",
+    preview_policy="none",
+    server_policy="session_only",
+    group="sandbox",
+)
 def request_access(args, context):
     session_type = normalize_session_type(session_type_from_context(context))
     if session_type not in ("chat", "workspace"):

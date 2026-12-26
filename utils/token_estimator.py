@@ -75,6 +75,8 @@ def estimate_tokens(text: Any, model: Optional[str] = None) -> int:
             return 0
     if len(text) >= _MEMO_MIN_CHARS:
         return _memo_count(text, (model or "").lower())
+    if len(text) >= _MEMO_SMALL_MIN_CHARS:
+        return _memo_count_small(text, (model or "").lower())
     return _encoded_len(_get_encoder(model), text)
 
 
@@ -111,12 +113,19 @@ def _encoded_len(encoder, text: str) -> int:
 
 # The agent loop re-estimates the same large strings (history entries, system prompt,
 # tool results) several times per iteration; BPE is the expensive part, a str hash is
-# cached on the object. Small strings are cheaper to encode than to memoize.
+# cached on the object. A long session holds thousands of short parts, so those get their
+# own larger cache (bounded text size) and cannot evict the expensive big strings.
 _MEMO_MIN_CHARS = 2048
+_MEMO_SMALL_MIN_CHARS = 16
 
 
 @functools.lru_cache(maxsize=4096)
 def _memo_count(text: str, model_key: str) -> int:
+    return _encoded_len(_get_encoder(model_key or None), text)
+
+
+@functools.lru_cache(maxsize=32768)
+def _memo_count_small(text: str, model_key: str) -> int:
     return _encoded_len(_get_encoder(model_key or None), text)
 
 
@@ -125,6 +134,7 @@ def clear_cache() -> None:
     with _LOCK:
         _ENCODERS.clear()
     _memo_count.cache_clear()
+    _memo_count_small.cache_clear()
 
 
 # ---------------------------------------------------------------- visible-content estimates

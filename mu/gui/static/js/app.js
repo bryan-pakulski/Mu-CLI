@@ -8403,10 +8403,9 @@ document.addEventListener("DOMContentLoaded", () => {
         Alpine.store('threads').load();
         Alpine.store('loop').load();
     });
-    // Live clock: bump while ANY session's turn is in flight so the
-    // running trace header re-renders its elapsed time. (One global tick
-    // is enough — we re-render every slot's clock; backgrounded ones
-    // aren't visible but the cost is negligible.)
+    // Live clock: bump while ANY session's turn is in flight so elapsed-time
+    // labels update. Tool rows never bind to it: rebuilding a long activity
+    // list twice a second locks the page, so their timers tick in place.
     setInterval(() => {
         if (document.hidden) return;
         const chat = Alpine.store("chat");
@@ -8417,8 +8416,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 anyBusy = true;
             }
         }
-        // Touching `clock` (the focused-slot getter) is harmless if not busy.
-        if (anyBusy) { /* re-render already triggered above */ }
+        if (anyBusy && window.WashToolCard) window.WashToolCard.tickTimers(document, Date.now());
     }, 500);
 });
 

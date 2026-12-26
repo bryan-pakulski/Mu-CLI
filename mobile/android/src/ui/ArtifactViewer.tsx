@@ -18,7 +18,7 @@ import {
   artifactImageSource, checkArtifactsApi, evidenceImageSource, evidenceText, filterPackets, firstArtifact, groupArtifacts, junitCases, kindLabel, sizeLabel, textLines, viewModes,
   type ArtifactFile, type ArtifactListing, type ArtifactPreview, type JUnitFilter, type ViewMode,
 } from '../api/checkArtifacts';
-import { saveCheckArtifact, saveEvidenceFile, type SaveOutcome } from '../api/artifactDownload';
+import { downloadCheckArtifact, downloadEvidenceFile, type QueuedDownload } from '../api/artifactDownload';
 import { useTheme } from '../theme/ThemeContext';
 import { radii, spacing } from '../theme/tokens';
 import { Button } from './Button';
@@ -31,23 +31,10 @@ import { Sheet } from './Sheet';
 import { Segmented } from './Tabs';
 import { Text } from './Text';
 
-/** "Save to phone": downloads with the device token and stores it in a folder the user picks. */
-function SaveButton({ save, testID }: { save: () => Promise<SaveOutcome>; testID: string }) {
+/** "Download": queues the file (Downloads/Mu); the downloads tray shows progress. */
+function SaveButton({ save, testID }: { save: () => QueuedDownload; testID: string }) {
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const run = async () => {
-    setBusy(true);
-    try {
-      const out = await save();
-      if (out.saved) toast(`Saved ${out.name}`, 'ok');
-      else if (out.reason === 'too-large') toast('Too large for the phone. Download it from the web GUI on the computer.', 'attention');
-    } catch (e) {
-      toast(`Couldn't save it: ${e instanceof Error ? e.message : String(e)}`, 'danger');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return <Button small variant="ghost" label={busy ? 'Saving…' : 'Save to phone'} icon="download" loading={busy} disabled={busy} onPress={() => void run()} testID={testID} />;
+  return <Button small variant="ghost" label="Download" icon="download" onPress={() => toast(save().message)} testID={testID} />;
 }
 
 /** The files of one checks run; opens a file in the full-screen viewer. */
@@ -116,7 +103,7 @@ export function EvidenceList({ jobId, items, testID = 'evidence' }: { jobId: str
           <Row title={e.caption || e.name} sub={meta(e)} testID={`${testID}-${e.id}`}
             onPress={e.kind === 'text' || e.kind === 'image' ? () => setOpen(e) : undefined}
             accessibilityLabel={`${e.caption || e.name}, ${meta(e)}`} />
-          {e.kind !== 'text' && e.kind !== 'image' ? <SaveButton save={() => saveEvidenceFile(jobId, e)} testID={`${testID}-save-${e.id}`} /> : null}
+          {e.kind !== 'text' && e.kind !== 'image' ? <SaveButton save={() => downloadEvidenceFile(jobId, e)} testID={`${testID}-save-${e.id}`} /> : null}
         </View>
       ))}
       <Sheet visible={!!open} onClose={() => setOpen(null)} title={open?.caption || open?.name || ''} full scroll={open?.kind !== 'image'} testID={`${testID}-sheet`}>
@@ -150,7 +137,7 @@ export function ArtifactViewer({ jobId, run, file }: { jobId: string; run: numbe
       <View style={styles.head}>
         <Text variant="caption" tone="ink3" style={styles.flex}>{meta}</Text>
         {preview.text != null ? <Button small variant="ghost" label="Share" icon="external-link" onPress={() => { void Share.share({ message: preview.text || '', title: file.name }); }} testID="artifact-share" /> : null}
-        <SaveButton save={() => saveCheckArtifact(jobId, run, { path: file.path, name: file.name, bytes: preview.bytes })} testID="artifact-save" />
+        <SaveButton save={() => downloadCheckArtifact(jobId, run, { path: file.path, name: file.name })} testID="artifact-save" />
       </View>
       {preview.kind === 'html' ? <Text variant="caption" tone="ink3">HTML reports aren't rendered on the phone: this is its source. Save it to open it elsewhere.</Text> : null}
       {preview.error ? <Text variant="caption" tone="attention">{preview.error}</Text> : null}

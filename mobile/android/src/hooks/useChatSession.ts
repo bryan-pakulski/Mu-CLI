@@ -1674,7 +1674,8 @@ export function useChatSession(activeSessionName: string | null) {
       // artifact, and external session updates. Skip only while connected AND
       // busy so idle sessions still reconcile; this keeps mobile from
       // hammering the host while an agent runs.
-      if (sseConnectedRef.current && busyRef.current) return;
+      // A poll fires before the 8s request deadline. Let a slow response finish.
+      if (stateAbortRef.current || (sseConnectedRef.current && busyRef.current)) return;
       // Nothing to reconcile while the app is not in front; the stream's reconnect does it on return.
       if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
       void syncSessionState();

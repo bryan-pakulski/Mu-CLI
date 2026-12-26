@@ -8,3 +8,7 @@ native-build/
 .DS_Store
 android/
 ios/
+
+# Native module sources live under modules/*/android; only their build output is ignored.
+!modules/*/android/
+modules/*/android/build/

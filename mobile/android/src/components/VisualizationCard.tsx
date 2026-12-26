@@ -8,7 +8,7 @@ import { openExternalUrl } from '../api/urlSafety';
 import { authHeaders } from '../api/auth';
 import { baseUrl } from '../api/client';
 import { navigateTo } from '../navigation/nav';
-import { shareServerFile } from '../api/artifactDownload';
+import { downloadServerFile } from '../api/artifactDownload';
 import type { ThemeColors } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { fontSizes, fontWeights, radii, spacing, touchTarget } from '../theme/tokens';
@@ -154,8 +154,7 @@ function VisualizationCardImpl({
   const toast = useToast();
   // The HTML file through the share sheet, downloaded with the device token (a browser has none).
   const saveOrShare = () => {
-    shareServerFile(artifactsApi.downloadUrl(sessionName, artifact.artifact_id), artifact.name, artifact.mime_type)
-      .catch(error => toast(`Couldn\u2019t download ${artifact.name}: ${error instanceof Error ? error.message : String(error)}`, 'danger'));
+    toast(downloadServerFile(artifactsApi.downloadUrl(sessionName, artifact.artifact_id), artifact.name, artifact.mime_type).message);
   };
 
   const hidePreview = () => {

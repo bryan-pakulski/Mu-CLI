@@ -9,13 +9,11 @@ jest.mock('expo-file-system', () => ({
   EncodingType: { Base64: 'base64' },
   readAsStringAsync: jest.fn(async () => 'IyBzcGVj'),
   makeDirectoryAsync: jest.fn(async () => undefined),
-  downloadAsync: jest.fn(async () => ({ status: 200 })),
   deleteAsync: jest.fn(async () => undefined),
-  StorageAccessFramework: {
-    requestDirectoryPermissionsAsync: jest.fn(async () => ({ granted: true, directoryUri: 'content://tree/Downloads' })),
-    createFileAsync: jest.fn(async () => 'content://tree/Downloads/spec.md'),
-    writeAsStringAsync: jest.fn(async () => undefined),
-  },
+  createDownloadResumable: jest.fn((url: string, uri: string) => ({
+    downloadAsync: jest.fn(async () => ({ status: 200, uri })),
+    cancelAsync: jest.fn(async () => undefined),
+  })),
 }));
 jest.mock('../../src/api/jobs', () => ({
   ...jest.requireActual('../../src/api/jobs'),
@@ -29,7 +27,8 @@ import * as FileSystem from 'expo-file-system';
 import { configuredRepositories, jobsApi, type JobRules, type JobSessionOption } from '../../src/api/jobs';
 import { attachmentsApi } from '../../src/api/attachments';
 import { artifactsApi } from '../../src/api/artifacts';
-import { saveJobAttachment, saveJobPatch } from '../../src/api/artifactDownload';
+import { downloadJobAttachment, downloadJobPatch } from '../../src/api/artifactDownload';
+import { useDownloads } from '../../src/store/downloads';
 import { MAX_JOB_ATTACHMENT_BYTES, pickJobFiles } from '../../src/api/jobAttachments';
 import { saveToken, resetAuthCache } from '../../src/api/auth';
 import { useConnectionStore } from '../../src/store/connection';
@@ -136,22 +135,26 @@ it('stops reading files once the attachment limit is reached', async () => {
   expect(fs.readAsStringAsync).toHaveBeenCalledTimes(1);
 });
 
-it('saves a job attachment with the device token', async () => {
+it('queues a job attachment and downloads it with the device token', async () => {
   resetAuthCache();
   await saveToken('http://10.0.0.2:30311', 'tok-9');
   useConnectionStore.setState({ baseUrl: 'http://10.0.0.2:30311' });
-  expect(await saveJobAttachment('job 1', { name: 'spec v2.md', size: 6 })).toEqual({ saved: true, name: 'spec_v2.md' });
-  const [url, , opts] = fs.downloadAsync.mock.calls[0];
+  useDownloads.setState({ items: [] });
+  expect(downloadJobAttachment('job 1', { name: 'spec v2.md' }).result).toBe('queued');
+  await waitFor(() => expect(useDownloads.getState().items[0].status).toBe('done'));
+  const [url, , opts] = fs.createDownloadResumable.mock.calls[0];
   expect(url).toBe('http://10.0.0.2:30311/api/jobs/job%201/attachments/spec%20v2.md');
   expect(opts.headers.Authorization).toBe('Bearer tok-9');
 });
 
-it("saves a folder job's patch with the device token", async () => {
+it("queues a folder job's patch and downloads it with the device token", async () => {
   resetAuthCache();
   await saveToken('http://10.0.0.2:30311', 'tok-9');
   useConnectionStore.setState({ baseUrl: 'http://10.0.0.2:30311' });
-  expect(await saveJobPatch('0123456789abcdef')).toEqual({ saved: true, name: 'job-0123456789ab.patch' });
-  const [url, , opts] = fs.downloadAsync.mock.calls[0];
+  useDownloads.setState({ items: [] });
+  expect(downloadJobPatch('0123456789abcdef').result).toBe('queued');
+  await waitFor(() => expect(useDownloads.getState().items[0]).toMatchObject({ status: 'done', name: 'job-0123456789ab.patch' }));
+  const [url, , opts] = fs.createDownloadResumable.mock.calls[0];
   expect(url).toBe('http://10.0.0.2:30311/api/jobs/0123456789abcdef/patch');
   expect(opts.headers.Authorization).toBe('Bearer tok-9');
 });

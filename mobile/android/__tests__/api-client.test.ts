@@ -18,6 +18,23 @@ describe('API client', () => {
   });
 
   describe('api.get', () => {
+    it.each(['transport', 'body'])('times out a stuck %s even if native abort is ignored', async stage => {
+      jest.useFakeTimers();
+      try {
+        const stalled = new Promise(() => {});
+        (fetch as jest.Mock).mockResolvedValueOnce(stage === 'transport' ? stalled : {
+          ok: true, status: 200, headers: { get: () => 'application/json' }, json: () => stalled,
+        });
+        const request = api.get('/api/sessions', { timeoutMs: 8000 });
+        const failed = expect(request).rejects.toThrow('Request timed out after 8s');
+        await jest.advanceTimersByTimeAsync(8000);
+        await failed;
+        expect((fetch as jest.Mock).mock.calls[0][1].signal.aborted).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('calls fetch with correct URL', async () => {
       (fetch as jest.Mock).mockResolvedValue({
         ok: true,

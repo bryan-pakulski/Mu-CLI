@@ -184,3 +184,17 @@ it('stops asking the server for the session\'s state while the app is not in fro
   jest.useRealTimers();
 });
 
+
+it('lets a slow state response finish across a poll interval', async () => {
+  jest.useFakeTimers();
+  api.getActive.mockReturnValueOnce(new Promise(() => {}));
+  const hook = renderHook(() => useChatSession('alpha'));
+  try {
+    await act(async () => { jest.advanceTimersByTime(5_000); });
+    expect(api.getActive).toHaveBeenCalledTimes(1);
+    expect(api.getActive.mock.calls[0][1].signal.aborted).toBe(false);
+  } finally {
+    hook.unmount();
+    jest.useRealTimers();
+  }
+});

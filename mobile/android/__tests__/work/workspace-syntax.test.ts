@@ -39,3 +39,14 @@ it('builds breadcrumbs from the workspace folder name', () => {
   expect(breadcrumbs('/home/me/repo/src/app.py', ['/home/me/repo'])).toEqual(['repo', 'src', 'app.py']);
   expect(breadcrumbs('/elsewhere/x.py', ['/home/me/repo'])).toEqual(['elsewhere', 'x.py']);
 });
+
+it.each([
+  ['bash', 'npm install @scope/package@latest'],
+  ['bash', 'ssh user@host'],
+  ['python', '@decorator'],
+  ['typescript', '@@'],
+])('preserves every character when highlighting %s code containing @', (language, line) => {
+  const tokens = highlightLine(line, language);
+  expect(tokens.every(token => token.text.length > 0)).toBe(true);
+  expect(tokens.map(token => token.text).join('')).toBe(line);
+});

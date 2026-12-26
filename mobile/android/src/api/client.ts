@@ -75,24 +75,28 @@ async function request<T>(
 
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
-  let timedOut = false;
+  // Native fetch may never settle after abort. Bound both the transport and
+  // the body read so a stalled request always releases the UI's loading state.
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    if (timeoutMs > 0) {
+      timeout = setTimeout(() => {
+        reject(new ApiError(0, timeoutMessage(timeoutMs), { timeout: true, url }));
+        controller.abort();
+      }, timeoutMs);
+    }
+  });
   const forwardAbort = () => controller.abort();
   if (opts?.signal?.aborted) controller.abort();
   else opts?.signal?.addEventListener('abort', forwardAbort, { once: true });
-  const timeout = timeoutMs > 0
-    ? setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs)
-    : null;
 
   try {
-    const response = await fetch(url, {
+    const response = await Promise.race([deadline, fetch(url, {
       method,
       headers,
       body: bodyStr,
       signal: controller.signal,
-    });
+    })]);
 
     if (!response.ok) {
       // Response bodies are single-consumption streams: read once as text,
@@ -100,7 +104,7 @@ async function request<T>(
       let errorBody: unknown;
       let errorMsg = `HTTP ${response.status}`;
       try {
-        const raw = await response.text();
+        const raw = await Promise.race([deadline, response.text()]);
         if (raw) {
           try {
             errorBody = JSON.parse(raw);
@@ -117,7 +121,8 @@ async function request<T>(
             }
           }
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
         // Body unreadable (stream consumed or aborted) — status-only error.
       }
       // A 401 "pair this device first": the phone isn't (or no longer is) paired.
@@ -129,14 +134,9 @@ async function request<T>(
 
     const contentType = response.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
-      return response.json() as Promise<T>;
+      return await Promise.race([deadline, response.json()]) as T;
     }
-    return (await response.text()) as unknown as T;
-  } catch (error) {
-    if (timedOut) {
-      throw new ApiError(0, timeoutMessage(timeoutMs), { timeout: true, url });
-    }
-    throw error;
+    return await Promise.race([deadline, response.text()]) as unknown as T;
   } finally {
     if (timeout) clearTimeout(timeout);
     opts?.signal?.removeEventListener('abort', forwardAbort);

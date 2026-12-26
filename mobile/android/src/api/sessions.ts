@@ -132,7 +132,36 @@ export interface SessionSummary {
   thread_parent?: string;
   /** When the session was archived (unix seconds); archived sessions list under Archive. */
   archived_at?: number | null;
+  /** The person-made group the session lists in (its threads go with it), or none. */
+  group?: string | null;
 }
+
+/** A person-made folder in the session list; groups nest through `parent`. */
+export interface SessionGroupFolder {
+  id: string;
+  name: string;
+  parent: string | null;
+  order: number;
+}
+
+export interface SessionGroupsSnapshot {
+  groups: SessionGroupFolder[];
+  /** session name → group id */
+  members: Record<string, string>;
+}
+
+export const sessionGroupsApi = {
+  list: (options?: SessionRequestOptions) => api.get<SessionGroupsSnapshot>('/api/session-groups', options),
+  create: (name: string, parent: string | null = null) =>
+    api.post<SessionGroupsSnapshot>('/api/session-groups', { name, parent }),
+  rename: (id: string, name: string) =>
+    api.patch<SessionGroupsSnapshot>(`/api/session-groups/${encodeURIComponent(id)}`, { name }),
+  move: (id: string, parent: string | null) =>
+    api.patch<SessionGroupsSnapshot>(`/api/session-groups/${encodeURIComponent(id)}`, { parent }),
+  remove: (id: string) => api.delete<SessionGroupsSnapshot>(`/api/session-groups/${encodeURIComponent(id)}`),
+  assign: (sessions: string[], group: string | null) =>
+    api.put<SessionGroupsSnapshot>('/api/session-groups/members', { sessions, group }),
+};
 
 export interface SessionListResponse {
   current: string | null;

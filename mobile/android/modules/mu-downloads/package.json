@@ -1,0 +1,6 @@
+{
+  "name": "mu-downloads",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Saves finished downloads into the phone's Downloads folder and opens them with the right app."
+}

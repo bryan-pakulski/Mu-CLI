@@ -11,7 +11,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { describeSessionLoadError, formatSessionLoadProblem, sessionsApi, type SessionSummary } from '../../api/sessions';
+import {
+  describeSessionLoadError, formatSessionLoadProblem, sessionGroupsApi, sessionsApi,
+  type SessionGroupFolder, type SessionGroupsSnapshot, type SessionSummary,
+} from '../../api/sessions';
+import { Dialog } from '../../ui/Sheet';
+import { TextField } from '../../ui/Form';
 import { threadsApi, type ThreadStatus, type ThreadSummary } from '../../api/threads';
 import { useConnectionStore } from '../../store/connection';
 import { forgetTranscripts } from '../../hooks/useChatSession';
@@ -112,6 +117,87 @@ export function familyOpen(family: SessionFamily, activeName: string | null, cho
   return family.session.name === activeName || family.threads.some(t => t.name === activeName);
 }
 
+/** One line of the person-made groups: a folder, or a session (with its threads) inside one. */
+export type FolderRow =
+  | { kind: 'folder'; folder: SessionGroupFolder; depth: number; count: number }
+  | { kind: 'family'; family: SessionFamily; depth: number };
+
+const NO_FOLDERS: SessionGroupsSnapshot = { groups: [], members: {} };
+
+/** The group a session lists in, when that group still exists. */
+export function folderOf(snapshot: SessionGroupsSnapshot, name: string): string | null {
+  const id = snapshot.members[name];
+  return id && snapshot.groups.some(g => g.id === id) ? id : null;
+}
+
+/** A group's place as "outer / inner" (move menus name groups by path). */
+export function folderPath(snapshot: SessionGroupsSnapshot, id: string): string {
+  const parts: string[] = [];
+  let at: SessionGroupFolder | undefined = snapshot.groups.find(g => g.id === id);
+  while (at && parts.length <= snapshot.groups.length) {
+    parts.unshift(at.name);
+    const parent = at.parent;
+    at = parent ? snapshot.groups.find(g => g.id === parent) : undefined;
+  }
+  return parts.join(' / ');
+}
+
+/** A group and every group inside it (a group can't move into these). */
+export function folderAndDescendants(snapshot: SessionGroupsSnapshot, id: string): Set<string> {
+  const out = new Set([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const g of snapshot.groups) {
+      if (g.parent && out.has(g.parent) && !out.has(g.id)) { out.add(g.id); grew = true; }
+    }
+  }
+  return out;
+}
+
+/**
+ * Groups depth-first, each followed by its sessions; a folded group hides what is inside it.
+ * `families` are the active (not archived) families; counts include nested groups.
+ */
+export function folderRows(snapshot: SessionGroupsSnapshot, families: readonly SessionFamily[], folded: Record<string, boolean>): FolderRow[] {
+  const ids = new Set(snapshot.groups.map(g => g.id));
+  const parentOf = (g: SessionGroupFolder) => (g.parent && ids.has(g.parent) ? g.parent : null);
+  const inside = (id: string) => families.filter(f => folderOf(snapshot, f.session.name) === id);
+  const children = (parent: string | null) => snapshot.groups.filter(g => parentOf(g) === parent);
+  const total = (id: string): number => inside(id).length + children(id).reduce((n, c) => n + total(c.id), 0);
+  const rows: FolderRow[] = [];
+  const walk = (parent: string | null, depth: number) => {
+    for (const folder of children(parent)) {
+      rows.push({ kind: 'folder', folder, depth, count: total(folder.id) });
+      if (folded[folder.id]) continue;
+      walk(folder.id, depth + 1);
+      for (const family of inside(folder.id)) rows.push({ kind: 'family', family, depth: depth + 1 });
+    }
+  };
+  walk(null, 0);
+  return rows;
+}
+
+function FolderHead({ folder, depth, count, open, onToggle, onMenu }: {
+  folder: SessionGroupFolder; depth: number; count: number; open: boolean; onToggle: () => void; onMenu: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.folderHead, { paddingLeft: depth * spacing.md }]}>
+      <Pressable testID={`folder-${folder.id}`} accessibilityRole="button" accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${folder.name} group, ${count} session${count === 1 ? '' : 's'}`}
+        accessibilityHint="Long-press for group options"
+        onPress={onToggle} onLongPress={onMenu} style={styles.folderBody}>
+        <View style={styles.twisty}><Icon name={open ? 'chevron-down' : 'chevron-right'} size="sm" color={colors.ink3} /></View>
+        <Icon name="folder" size="sm" color={colors.ink2} />
+        <Text variant="body" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>{folder.name}</Text>
+        <Text variant="caption" numeric style={{ color: colors.ink3 }}>{String(count)}</Text>
+      </Pressable>
+      <IconButton icon="more-horizontal" label={`More for ${folder.name}`} onPress={onMenu} testID={`folder-more-${folder.id}`} />
+    </View>
+  );
+}
+
 function GroupHead({ group, open, onToggle }: { group: SessionGroup; open: boolean; onToggle: () => void }) {
   const { colors } = useTheme();
   return (
@@ -170,38 +256,71 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   const [menu, setMenu] = useState<{ title: string; items: MenuItem[] } | null>(null);
   // Folded groups (both open by default) and the person's per-family thread choices.
   const [foldedGroups, setFoldedGroups] = useState<Record<string, boolean>>({});
+  // Person-made groups (folders that nest), which of them are folded, and the name prompt.
+  const [folders, setFolders] = useState<SessionGroupsSnapshot>(NO_FOLDERS);
+  const [foldedFolders, setFoldedFolders] = useState<Record<string, boolean>>({});
+  const [naming, setNaming] = useState<{ title: string; value: string; save: (name: string) => Promise<unknown> } | null>(null);
+  const [namingBusy, setNamingBusy] = useState(false);
   const [familyChoice, setFamilyChoice] = useState<Record<string, boolean>>({});
 
   // One list request at a time: a slow server never has polls stacked behind each other.
-  const loadingRef = useRef(false);
+  const listRequest = useRef<AbortController | null>(null);
+  const threadRequest = useRef<AbortController | null>(null);
   const load = useCallback(async (spinner = true) => {
-    if (loadingRef.current && !spinner) return;
-    loadingRef.current = true;
+    if (listRequest.current && !spinner) return;
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    if (spinner) setLoading(true);
+
+    // Thread badges are optional. A slow roster must never hold up the session rows.
+    const current = useConnectionStore.getState().activeSessionName;
+    if (current && !threadRequest.current) {
+      const roster = new AbortController();
+      threadRequest.current = roster;
+      void threadsApi.list(current, { timeoutMs: 8_000, signal: roster.signal })
+        .then(result => {
+          if (!roster.signal.aborted) setThreads(result.threads);
+        })
+        .catch(() => { /* Keep the last badges until the next poll. */ })
+        .finally(() => {
+          if (threadRequest.current === roster) threadRequest.current = null;
+        });
+    }
     try {
-      if (spinner) setLoading(true);
-      const current = useConnectionStore.getState().activeSessionName;
-      const [list, threadList] = await Promise.all([
-        sessionsApi.list({ timeoutMs: 8_000 }),
-        current ? threadsApi.list(current, { timeoutMs: 8_000 }).catch(() => null) : Promise.resolve(null),
+      // Groups only organise the list: a server without them (or a failed read) keeps the list flat.
+      const [list, groupSnapshot] = await Promise.all([
+        sessionsApi.list({ timeoutMs: 8_000, signal: controller.signal }),
+        sessionGroupsApi.list({ timeoutMs: 8_000, signal: controller.signal }).catch(() => null),
       ]);
+      if (controller.signal.aborted) return;
       setSessions(list.sessions);
-      setThreads(threadList?.threads || []);
+      if (groupSnapshot) setFolders(groupSnapshot);
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      loadingRef.current = false;
-      setLoading(false);
-      setRefreshing(false);
+      if (listRequest.current === controller) {
+        listRequest.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!visible) return undefined;
+    setThreads([]);
     void load();
     // The list only refreshes while the app is in front.
     const poll = setInterval(() => { if (AppState.currentState !== 'background' && AppState.currentState !== 'inactive') void load(false); }, 3_000);
-    return () => clearInterval(poll);
+    return () => {
+      clearInterval(poll);
+      listRequest.current?.abort();
+      listRequest.current = null;
+      threadRequest.current?.abort();
+      threadRequest.current = null;
+    };
   }, [activeSessionName, load, visible]);
 
   useEffect(() => { if (createRequestToken > 0) setCreateSession(true); }, [createRequestToken]);
@@ -308,7 +427,64 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
     : { key: 'archive', label: `Archive ${what}`, icon: 'archive' as const, disabled: !!session.is_busy, reason: session.is_busy ? 'A turn is running' : undefined,
         onPress: () => { void setArchived(session, true); } };
 
+  // Groups: every change returns the whole snapshot, so the list re-renders from it.
+  const groupChange = async (what: string, call: () => Promise<SessionGroupsSnapshot>) => {
+    try {
+      setFolders(await call());
+    } catch (cause) {
+      Alert.alert(`Could not ${what}`, cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+  const askName = (title: string, value: string, save: (name: string) => Promise<unknown>) => {
+    setMenu(null);
+    setNaming({ title, value, save });
+  };
+  const saveName = async () => {
+    if (!naming || !naming.value.trim()) return;
+    setNamingBusy(true);
+    try {
+      await naming.save(naming.value.trim());
+      setNaming(null);
+    } finally {
+      setNamingBusy(false);
+    }
+  };
+
+  // "Move to …" choices: top level plus every group except `skip` (a group can't hold itself).
+  const moveChoices = (current: string | null, skip: Set<string>, move: (to: string | null) => Promise<SessionGroupsSnapshot>, what: string): MenuItem[] => {
+    const choices = [{ id: null as string | null, label: 'No group' },
+      ...folders.groups.filter(g => !skip.has(g.id)).map(g => ({ id: g.id as string | null, label: folderPath(folders, g.id) }))]
+      .sort((a, b) => (a.id === null ? -1 : b.id === null ? 1 : a.label.localeCompare(b.label)));
+    return choices.map(choice => ({
+      key: `to-${choice.id ?? 'none'}`, label: choice.label, icon: choice.id ? 'folder' as const : 'arrow-up' as const,
+      disabled: choice.id === current, reason: choice.id === current ? 'Already here' : undefined,
+      onPress: () => { setMenu(null); void groupChange(what, () => move(choice.id)); },
+    }));
+  };
+  const moveSessionMenu = (session: SessionSummary) => setMenu({ title: `Move ${session.name}`, items: [
+    ...moveChoices(folderOf(folders, session.name), new Set(), to => sessionGroupsApi.assign([session.name], to), 'move the session'),
+    { key: 'new-group', label: 'New group…', icon: 'plus', onPress: () => askName('New group', '', async name => {
+      const created = await sessionGroupsApi.create(name);
+      const made = created.groups.find(g => !folders.groups.some(old => old.id === g.id));
+      setFolders(made ? await sessionGroupsApi.assign([session.name], made.id) : created);
+    }) },
+  ] });
+  const folderMenu = (folder: SessionGroupFolder) => setMenu({ title: folder.name, items: [
+    { key: 'rename', label: 'Rename', icon: 'pencil', onPress: () => askName('Rename group', folder.name, async name => setFolders(await sessionGroupsApi.rename(folder.id, name))) },
+    { key: 'subgroup', label: 'New group inside', icon: 'folder', onPress: () => askName(`New group in ${folder.name}`, '', async name => setFolders(await sessionGroupsApi.create(name, folder.id))) },
+    { key: 'move', label: 'Move to…', icon: 'arrow-up', onPress: () => setMenu({ title: `Move ${folder.name}`,
+      items: moveChoices(folder.parent, folderAndDescendants(folders, folder.id), to => sessionGroupsApi.move(folder.id, to), 'move the group') }) },
+    { key: 'delete', label: 'Delete group', icon: 'trash-2', tone: 'danger', onPress: () => {
+      setMenu(null);
+      Alert.alert(`Delete ${folder.name}?`, 'Its sessions and groups move up a level. No session is deleted.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete group', style: 'destructive', onPress: () => void groupChange('delete the group', () => sessionGroupsApi.remove(folder.id)) },
+      ]);
+    } },
+  ] });
+
   const sessionMenu = (session: SessionSummary) => setMenu({ title: session.name, items: [
+    { key: 'move', label: 'Move to group…', icon: 'folder', onPress: () => moveSessionMenu(session) },
     { key: 'unload', label: 'Unload', icon: 'circle-minus', disabled: !session.is_loaded, reason: 'Not loaded', onPress: () => { setMenu(null); unload(session); } },
     archiveItem(session, 'session'),
     { key: 'delete', label: 'Delete', icon: 'trash-2', tone: 'danger', onPress: () => { setMenu(null); remove(session); } },
@@ -322,7 +498,13 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
   ] });
 
   const families = nestSessions(sessions, activeSessionName);
-  const groups = groupFamilies(families);
+  // Sessions in a person-made group list under it; Loaded / Not loaded / Archive hold the rest.
+  const grouped = groupFamilies(families);
+  const activeFamilies = grouped.filter(g => g.key !== 'archived').flatMap(g => g.families);
+  const folderList = folderRows(folders, activeFamilies, foldedFolders);
+  const groups = grouped
+    .map(g => (g.key === 'archived' ? g : { ...g, families: g.families.filter(f => !folderOf(folders, f.session.name)) }))
+    .filter(g => g.families.length);
 
   const toggleFamily = (entry: SessionFamily) => {
     const open_ = familyOpen(entry, activeSessionName, familyChoice);
@@ -382,26 +564,44 @@ export function SessionsDrawer({ visible, onClose, onOpen, panelRef, createReque
             </View>
             <ScrollView contentContainerStyle={styles.list}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}>
-              {/* Loaded sessions first, a hairline, then the rest; each group and each session's threads fold. */}
+              {/* Person-made groups first (they nest), then loaded sessions, a hairline, then the rest. */}
+              {folderList.map(row => (row.kind === 'folder' ? (
+                <FolderHead key={`folder-${row.folder.id}`} folder={row.folder} depth={row.depth} count={row.count}
+                  open={!foldedFolders[row.folder.id]}
+                  onToggle={() => setFoldedFolders(current => ({ ...current, [row.folder.id]: !current[row.folder.id] }))}
+                  onMenu={() => folderMenu(row.folder)} />
+              ) : (
+                <View key={`in-${row.family.session.name}`} style={{ paddingLeft: row.depth * spacing.base }}>
+                  {familyRows(row.family)}
+                </View>
+              )))}
               {groups.map((group, groupIndex) => {
                 const groupOpen = !foldedGroups[group.key];
                 return (
-                  <View key={group.key} style={groupIndex > 0 ? [styles.divider, { borderTopColor: colors.hairline }] : null}>
+                  <View key={group.key} style={groupIndex > 0 || folderList.length ? [styles.divider, { borderTopColor: colors.hairline }] : null}>
                     <GroupHead group={group} open={groupOpen}
                       onToggle={() => setFoldedGroups(current => ({ ...current, [group.key]: groupOpen }))} />
                     {groupOpen ? group.families.flatMap(familyRows) : null}
                   </View>
                 );
               })}
-              {!groups.length && !loading ? <Text variant="caption" style={[styles.empty, { color: colors.ink3 }]}>{error || 'No saved sessions'}</Text> : null}
+              {!groups.length && !folderList.length ? <Text variant="caption" style={[styles.empty, { color: colors.ink3 }]}>{loading ? 'Loading sessions…' : error || 'No saved sessions'}</Text> : null}
               {error ? <Button variant="ghost" label="Retry" onPress={() => void load()} /> : null}
               <View style={styles.footer}>
                 <Button variant="ghost" icon="plus" label="New session" onPress={() => setCreateSession(true)} testID="drawer-new-session" />
+                <Button variant="ghost" icon="folder" label="New group" testID="drawer-new-group"
+                  onPress={() => askName('New group', '', async name => setFolders(await sessionGroupsApi.create(name)))} />
               </View>
             </ScrollView>
           </View>
       </SlidePanel>
       <ActionSheet visible={!!menu} onClose={() => setMenu(null)} title={menu?.title} items={menu?.items || []} />
+      <Dialog visible={!!naming} onClose={() => setNaming(null)} title={naming?.title || 'Group'} testID="group-name"
+        footer={<Button label={namingBusy ? 'Saving…' : 'Save'} disabled={namingBusy || !naming?.value.trim()} onPress={() => void saveName()} testID="group-name-save" />}>
+        <TextField accessibilityLabel="Group name" placeholder="Group name" value={naming?.value || ''} autoFocus maxLength={80} testID="group-name-input"
+          onChangeText={value => setNaming(current => (current ? { ...current, value } : current))}
+          onSubmitEditing={() => void saveName()} />
+      </Dialog>
       <NewSessionSheet visible={createSession} onClose={() => setCreateSession(false)}
         onCreated={session => { setActiveSession(session.name); setActiveProviderModel(session.provider, session.model); setCreateSession(false); onClose(); }} />
       <NewThreadSheet visible={createThread} parentSessionName={activeSessionName} onClose={() => setCreateThread(false)}
@@ -415,6 +615,8 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.base, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   list: { paddingHorizontal: spacing.sm, paddingTop: spacing.sm, paddingBottom: spacing['2xl'] },
   groupHead: { flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingRight: spacing.sm },
+  folderHead: { flexDirection: 'row', alignItems: 'center', minHeight: 44 },
+  folderBody: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   divider: { marginTop: spacing.sm, paddingTop: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth },
   // Threads indent one arrow slot, so their sign sits under the session's name.
   item: { flexDirection: 'row', alignItems: 'center', borderRadius: radii.md },

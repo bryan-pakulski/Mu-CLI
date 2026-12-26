@@ -16,6 +16,7 @@ import { useWorkBadge } from '../store/workBadge';
 import { NeedsYouNotifier } from '../components/NeedsYouNotifier';
 import { OrchestrationNotifier } from '../components/OrchestrationNotifier';
 import { Banner, ToastHost, textStyle } from '../ui';
+import { DownloadsTray } from '../components/DownloadsTray';
 import { GlassChrome, glassStyle } from '../ui/Glass';
 import { TopBarContext } from '../ui/Mu';
 import { TopBar, type TabBadges } from './TopBar';
@@ -155,6 +156,7 @@ export function AppNavigator() {
           ))}
         </Stack.Navigator>
       </NavigationContainer>
+      <DownloadsTray />
     </ToastHost>
   );
 }

@@ -147,7 +147,8 @@ function tokenizeLine(line: string, lang: string, keywords: Set<string>): Token[
 
     // ── Identifiers / keywords ──────────────────────────────────
     if (/[a-zA-Z_$@]/.test(ch)) {
-      let j = i;
+      // Consume the first character even when it cannot continue a word (e.g. @).
+      let j = i + 1;
       while (j < len && /[a-zA-Z0-9_$]/.test(line[j])) j++;
       const word = line.slice(i, j);
       // Check if function call (followed by optional spaces then `(`)

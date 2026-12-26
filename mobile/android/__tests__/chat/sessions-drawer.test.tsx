@@ -9,12 +9,13 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 jest.mock('../../src/api/sessions', () => ({
   ...jest.requireActual('../../src/api/sessions'),
   sessionsApi: { list: jest.fn(), load: jest.fn(), focus: jest.fn(), unload: jest.fn(), delete: jest.fn() },
+  sessionGroupsApi: { list: jest.fn(), create: jest.fn(), rename: jest.fn(), move: jest.fn(), remove: jest.fn(), assign: jest.fn() },
 }));
 jest.mock('../../src/api/threads', () => ({ threadsApi: { list: jest.fn(), remove: jest.fn() } }));
 jest.mock('../../src/components/NewSessionSheet', () => ({ NewSessionSheet: () => null }));
 jest.mock('../../src/components/NewThreadSheet', () => ({ NewThreadSheet: () => null }));
 
-import { sessionsApi } from '../../src/api/sessions';
+import { sessionGroupsApi, sessionsApi } from '../../src/api/sessions';
 import { threadsApi } from '../../src/api/threads';
 import { SessionsDrawer, canDeleteThread, groupFamilies, nestSessions, sessionSign, threadSign } from '../../src/components/chat/SessionsDrawer';
 import { useConnectionStore } from '../../src/store/connection';
@@ -23,6 +24,7 @@ import { ThemeProvider } from '../../src/theme/ThemeContext';
 
 const sessions = sessionsApi as unknown as Record<string, jest.Mock>;
 const threads = threadsApi as unknown as Record<string, jest.Mock>;
+const folders = sessionGroupsApi as unknown as Record<string, jest.Mock>;
 const thread = (id: string, session_name: string, status: string, unread = 0) => ({
   thread_id: id, session_name, title: session_name, status, current_goal: '', run_origin: '', runtime_id: '', last_seen: 0, created_at: 0, updated_at: 0, unread_count: unread, claimed_paths: [],
 });
@@ -42,6 +44,7 @@ beforeEach(() => {
     thread('t1', 'main', 'idle'), thread('t2', 'main-review', 'awaiting_approval', 3), thread('t3', 'main-docs', 'idle'),
   ] });
   sessions.load.mockResolvedValue({});
+  folders.list.mockResolvedValue({ groups: [], members: {} });
 });
 
 it('maps states to signs and guards thread deletion', () => {
@@ -265,4 +268,47 @@ it('shows how long ago each session and thread was active', async () => {
   await waitFor(() => expect(ui.getByText('3d ago')).toBeTruthy());
   expect(ui.getByText('2w ago')).toBeTruthy();
   ui.unmount();
+});
+
+it('shows sessions while the optional thread roster is still pending', async () => {
+  threads.list.mockReturnValueOnce(new Promise(() => {}));
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByText('build')).toBeTruthy());
+  expect(threads.list).toHaveBeenCalled();
+  ui.unmount();
+});
+
+
+it('lists sessions inside nested groups, folds them, and moves a session from its menu', async () => {
+  folders.list.mockResolvedValue({
+    groups: [{ id: 'g1', name: 'rsq-cloud', parent: null, order: 0 }, { id: 'g2', name: 'infra', parent: 'g1', order: 0 }],
+    members: { build: 'g2' },
+  });
+  folders.assign.mockResolvedValue({
+    groups: [{ id: 'g1', name: 'rsq-cloud', parent: null, order: 0 }, { id: 'g2', name: 'infra', parent: 'g1', order: 0 }],
+    members: { build: 'g2', old: 'g1' },
+  });
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByTestId('folder-g1')).toBeTruthy());
+  expect(ui.getByTestId('folder-g2')).toBeTruthy();
+  expect(ui.getByTestId('session-build')).toBeTruthy();
+
+  // Folding the outer group hides the inner group and its session.
+  fireEvent.press(ui.getByTestId('folder-g1'));
+  expect(ui.queryByTestId('folder-g2')).toBeNull();
+  expect(ui.queryByTestId('session-build')).toBeNull();
+  fireEvent.press(ui.getByTestId('folder-g1'));
+
+  // Long-press → Move to group… → rsq-cloud.
+  fireEvent(ui.getByTestId('session-old'), 'longPress');
+  await act(async () => { fireEvent.press(ui.getByTestId('action-sheet-move')); });
+  await act(async () => { fireEvent.press(ui.getByTestId('action-sheet-to-g1')); });
+  expect(folders.assign).toHaveBeenCalledWith(['old'], 'g1');
+});
+
+it('works against a server without groups', async () => {
+  folders.list.mockRejectedValue(new Error('404'));
+  const ui = render(<ThemeProvider statusBar={false}><SessionsDrawer visible onClose={jest.fn()} /></ThemeProvider>);
+  await waitFor(() => expect(ui.getByTestId('session-old')).toBeTruthy());
+  expect(ui.queryByTestId('folder-g1')).toBeNull();
 });

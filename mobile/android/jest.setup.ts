@@ -86,3 +86,11 @@ jest.mock('expo-sharing', () => ({
   isAvailableAsync: jest.fn(async () => true),
   shareAsync: jest.fn(async () => undefined),
 }));
+
+// The app's MuDownloads native module (modules/mu-downloads): Downloads folder and "open with".
+jest.mock('./src/native/muDownloads', () => ({
+  MuDownloads: {
+    saveToDownloads: jest.fn(async (_source: string, name: string) => `content://media/external/downloads/${name}`),
+    open: jest.fn(async () => 'opened'),
+  },
+}));

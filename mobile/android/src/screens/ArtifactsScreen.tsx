@@ -10,7 +10,7 @@ import { WebView } from 'react-native-webview';
 import { artifactsApi, type ArtifactDescriptor } from '../api/artifacts';
 import { ApiError, baseUrl } from '../api/client';
 import { openExternalUrl } from '../api/urlSafety';
-import { shareServerFile } from '../api/artifactDownload';
+import { downloadServerFile } from '../api/artifactDownload';
 import { authHeaders } from '../api/auth';
 import { useRoute } from '@react-navigation/native';
 import { attachmentsApi, type AttachmentDescriptor, type PickedDocument } from '../api/attachments';
@@ -63,12 +63,8 @@ export function ArtifactsScreen() {
     return () => appState.remove();
   }, [load]);
 
-  const [sharing, setSharing] = useState<string | null>(null);
   const download = (url: string, name: string, mimeType?: string) => {
-    setSharing(name);
-    shareServerFile(url, name, mimeType)
-      .catch(error => toast(`Couldn\u2019t download ${name}: ${error instanceof Error ? error.message : String(error)}`, 'danger'))
-      .finally(() => setSharing(null));
+    toast(downloadServerFile(url, name, mimeType).message);
   };
 
   const confirmDelete = async (title: string, name: string, run: () => Promise<unknown>) => {
@@ -112,7 +108,7 @@ export function ArtifactsScreen() {
 
   return (
     <PanelPage testID="artifacts-screen" title="Session files"
-      state={[{ text: `${total} files` }, uploading ? { text: 'uploading…', tone: 'quiet' } : null, sharing ? { text: `downloading ${sharing}…`, tone: 'quiet' } : null]}
+      state={[{ text: `${total} files` }, uploading ? { text: 'uploading…', tone: 'quiet' } : null]}
       empty={total === 0 ? { title: 'No files yet', message: 'Agent outputs, visualizations and your uploads will appear here in one place.' } : null}
       refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }}
       overlay={<>

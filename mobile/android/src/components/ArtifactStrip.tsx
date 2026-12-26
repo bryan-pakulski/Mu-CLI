@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, ScrollView, StyleSheet, View } from 'react-native';
 import { ArtifactDescriptor, artifactsApi } from '../api/artifacts';
-import { shareServerFile } from '../api/artifactDownload';
+import { downloadServerFile } from '../api/artifactDownload';
 import { navigateTo } from '../navigation/nav';
 import { useTheme } from '../theme/ThemeContext';
 import { fontWeights, radii, spacing } from '../theme/tokens';
@@ -35,8 +35,7 @@ export function ArtifactStrip({
   // open in the in-app viewer, files download with the token and go to the share sheet.
   const share = (artifact: ArtifactDescriptor) => {
     if (!sessionName) return;
-    shareServerFile(artifactsApi.downloadUrl(sessionName, artifact.artifact_id), artifact.name, artifact.mime_type)
-      .catch(error => toast(`Couldn\u2019t download ${artifact.name}: ${error instanceof Error ? error.message : String(error)}`, 'danger'));
+    toast(downloadServerFile(artifactsApi.downloadUrl(sessionName, artifact.artifact_id), artifact.name, artifact.mime_type).message);
   };
 
   const load = useCallback(async () => {

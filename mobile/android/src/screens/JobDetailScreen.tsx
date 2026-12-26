@@ -19,7 +19,7 @@ import { ChecksTab, DiffTab, NotesTab, PlanTab, ReviewTab, SessionTab } from '..
 import { JOB_TABS, JOB_TAB_LABELS, STEP_TABS, asJobTab, defaultTab, eventTone, parsePatch, runOutcome, shellCommand, type JobTab } from '../components/jobViews';
 import { PrPill, jobKey } from '../components/JobsChrome';
 import { openExternalUrl } from '../api/urlSafety';
-import { saveJobAttachment, saveJobPatch, type SaveOutcome } from '../api/artifactDownload';
+import { downloadJobAttachment, downloadJobPatch } from '../api/artifactDownload';
 import { useTheme } from '../theme/ThemeContext';
 import { fontWeights, fonts, spacing, toneInk, touchTarget } from '../theme/tokens';
 import { STATUS, duration, money, stateLabel, stateStatus, verdictStyle, when } from '../theme/status';
@@ -42,10 +42,6 @@ export function JobDetailScreen({ route, navigation }: JobDetailScreenProps) {
   const requestedTab = asJobTab(route.params.tab);
   const { colors } = useTheme();
   const toast = useToast();
-  const saved = (out: SaveOutcome) => {
-    if (out.saved) toast(`Saved ${out.name}`, 'ok');
-    else if (out.reason === 'too-large') toast('Too large for the phone. Download it from the web GUI on the computer.', 'attention');
-  };
   const leave = useServerActions();
   const [shellOpen, setShellOpen] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -288,7 +284,7 @@ export function JobDetailScreen({ route, navigation }: JobDetailScreenProps) {
             <View style={styles.attachments} testID="job-folder-snapshot">
               <Text variant="monoSm" tone="ink3" accessibilityLabel={`folder ${job.folder_snapshot.source_path}`}>{job.folder_snapshot.source_path}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Save the job's patch to phone" style={styles.link} testID="job-save-patch"
-                onPress={() => void saveJobPatch(job.id).then(saved).catch(e => toast(`Couldn't save it: ${e instanceof Error ? e.message : String(e)}`, 'danger'))}>
+                onPress={() => toast(downloadJobPatch(job.id).message)}>
                 <Text variant="caption" tone="accent">Save patch</Text>
               </Pressable>
               <Text variant="caption" tone="ink3">apply in the folder with git apply</Text>
@@ -308,7 +304,7 @@ export function JobDetailScreen({ route, navigation }: JobDetailScreenProps) {
               ) : src.branch ? (
                 <Pressable accessibilityRole="button" accessibilityLabel={`Save the patch for ${src.name} to phone`} style={styles.link}
                   testID={`job-source-${src.name}-patch`}
-                  onPress={() => void saveJobPatch(job.id, src.name).then(saved).catch(e => toast(`Couldn't save it: ${e instanceof Error ? e.message : String(e)}`, 'danger'))}>
+                  onPress={() => toast(downloadJobPatch(job.id, src.name).message)}>
                   <Text variant="caption" tone="accent">Save patch</Text>
                 </Pressable>
               ) : null}
@@ -319,7 +315,7 @@ export function JobDetailScreen({ route, navigation }: JobDetailScreenProps) {
               <Text variant="caption" tone="ink3">attachments:</Text>
               {(job.attachments || []).map(a => (
                 <Pressable key={a.name} accessibilityRole="button" accessibilityLabel={`Save ${a.name} to phone`} style={styles.link}
-                  testID={`job-attachment-${a.name}`} onPress={() => void saveJobAttachment(job.id, a).then(saved).catch(e => toast(`Couldn't save it: ${e instanceof Error ? e.message : String(e)}`, 'danger'))}>
+                  testID={`job-attachment-${a.name}`} onPress={() => toast(downloadJobAttachment(job.id, a).message)}>
                   <Text variant="monoSm" tone="accent">{a.name}</Text>
                 </Pressable>
               ))}

@@ -96,16 +96,6 @@ test('the person\'s choice wins, persists, and opening a hidden thread re-opens 
     assert.equal(sessions.expanded.parent, true);
 });
 
-test('a collapsed family\'s count shows when a hidden thread runs or needs you', async t => {
-    const { sessions, prompts } = await sessionsStore(t, LIST);
-    const family = () => sessions.families().find(f => f.name === 'parent');
-    assert.equal(sessions.familyTone(family()), null);
-    sessions.busy = ['docs'];
-    assert.equal(sessions.familyTone(family()), 'running');
-    prompts.queue = [{ id: 'p', session_name: 'parser-fix' }];
-    assert.equal(sessions.familyTone(family()), 'attention');
-});
-
 // The sidebar splits into loaded families first, then the rest; a family counts as loaded when
 // its session or any thread is in memory. Each group folds away, open by default, the choice is
 // remembered, and a filter opens both.

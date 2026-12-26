@@ -14,7 +14,7 @@
 
 @container w-sidebar (width < 120px) {
     .w-sidebar :is(.w-nav__label, .w-count, .w-sidebar__heading, .w-sessions__head, .w-session__name,
-        .w-session__actions, .w-session__state-label, .sidebar-new-session) { display: none; }
+        .w-session__more, .w-sessions__group, .w-folder__name, .w-session__state-label, .sidebar-new-session) { display: none; }
     .w-sidebar .w-sidebar__mark { align-self: center; margin-inline: auto; }
     .w-shell .w-sidebar :is(.w-nav__item, .w-session, .sidebar-primary-action, .w-sidebar__collapse) {
         justify-content: center;

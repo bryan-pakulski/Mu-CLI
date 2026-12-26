@@ -2071,6 +2071,11 @@ document.addEventListener("alpine:init", () => {
         },
     });
 
+    // The sidebar's "…" menu: the button that opened it (focus returns there) and what a
+    // name prompt does when saved. Kept outside the store: DOM nodes and callbacks aren't state.
+    let _menuAnchor = null;
+    let _menuNamed = null;
+
     Alpine.store("sessions", {
         list: [],
         current: null,
@@ -2080,7 +2085,7 @@ document.addEventListener("alpine:init", () => {
         unseen: {},     // name → true: a background session finished a turn you have not looked at
         async load() {
             const startedAt = performance.now();
-            const r = await fetch("/api/sessions");
+            const [r] = await Promise.all([fetch("/api/sessions"), this.loadFolders()]);
             const data = await r.json();
             this.list = data.sessions || [];
             // A list requested before a switch settled still names the old
@@ -2124,8 +2129,19 @@ document.addEventListener("alpine:init", () => {
                 const parent = s.thread_parent && byName.get(s.thread_parent);
                 if (parent) parent.threads.push(s); else roots.push(s);
             }
-            for (const s of roots) s.threads.sort((a, b) => (a.thread_created_at || 0) - (b.thread_created_at || 0));
-            return roots;
+            const created = (a, b) => (a.thread_created_at || 0) - (b.thread_created_at || 0);
+            for (const s of roots) s.threads = this.inListOrder(s.threads, created);
+            return this.inListOrder(roots);
+        },
+        // The order sessions and threads were dragged into (mu/session/groups.py). Names never
+        // dragged (new sessions) come first, in the list's own order.
+        listOrder: [],
+        inListOrder(items, fallback = null) {
+            const rank = new Map(this.listOrder.map((name, i) => [name, i]));
+            const at = s => (rank.has(s.name) ? rank.get(s.name) : -1);
+            return items.map((s, i) => [s, i])
+                .sort((a, b) => (at(a[0]) - at(b[0])) || (fallback ? fallback(a[0], b[0]) : 0) || (a[1] - b[1]))
+                .map(pair => pair[0]);
         },
         // Sidebar families for a filter: each session with its threads. A
         // session shows when it or one of its threads matches; a match on the
@@ -2148,9 +2164,11 @@ document.addEventListener("alpine:init", () => {
             const live = f => !!f.is_loaded || loaded.has(f.name)
                 || (f.threads || []).some(t => t.is_loaded || loaded.has(t.name));
             const { active, archived } = this.splitArchived(this.families(q));
+            // Sessions in a person-made group list there (folderRows), not here.
+            const loose = active.filter(f => !this.folderOf(f));
             return [
-                { key: "loaded", label: "Loaded", families: active.filter(live) },
-                { key: "unloaded", label: "Not loaded", families: active.filter(f => !live(f)) },
+                { key: "loaded", label: "Loaded", families: loose.filter(live) },
+                { key: "unloaded", label: "Not loaded", families: loose.filter(f => !live(f)) },
                 { key: "archived", label: "Archive", families: archived },
             ].filter(g => g.families.length);
         },
@@ -2175,7 +2193,356 @@ document.addEventListener("alpine:init", () => {
         },
         // The same, flat, in sidebar order: a session with its threads directly below.
         rows(q = "") {
-            return this.groups(q).flatMap(g => g.families).flatMap(s => [s, ...s.threads]);
+            const grouped = this.folderRows(q, true).filter(r => r.kind === "family").map(r => r.family);
+            return [...grouped, ...this.groups(q).flatMap(g => g.families)].flatMap(s => [s, ...s.threads]);
+        },
+        // Person-made groups (mu/session/groups.py): folders that nest and hold sessions; a
+        // session's threads go with it. They only organise the list.
+        folders: [],
+        members: {},
+        async loadFolders() {
+            try {
+                const r = await fetch("/api/session-groups");
+                if (!r.ok) return;
+                const data = await r.json();
+                this.folders = data.groups || [];
+                this.members = data.members || {};
+                this.listOrder = data.order || [];
+            } catch (e) { /* the list still renders ungrouped */ }
+        },
+        folderOf(family) {
+            const id = family && (this.members || {})[family.name];
+            return id && this.folders.some(g => g.id === id) ? id : null;
+        },
+        folderChildren(parent) {
+            return this.folders.filter(g => (g.parent || null) === (parent || null));
+        },
+        folderDepth(id) {
+            let depth = 0;
+            for (let g = this.folders.find(x => x.id === id); g && g.parent; depth++) {
+                g = this.folders.find(x => x.id === g.parent);
+            }
+            return depth;
+        },
+        // The folder tree in sidebar order: each folder, then its sub-folders, then its
+        // sessions. A closed folder hides what is inside it unless `all`; a filter shows only
+        // folders that hold a match, opened.
+        folderRows(q = "", all = false) {
+            const filtering = !!String(q || "").trim();
+            const { active } = this.splitArchived(this.families(q));
+            const inFolder = new Map();
+            for (const f of active) {
+                const id = this.folderOf(f);
+                if (id) inFolder.set(id, [...(inFolder.get(id) || []), f]);
+            }
+            const count = id => (inFolder.get(id) || []).length
+                + this.folderChildren(id).reduce((n, g) => n + count(g.id), 0);
+            const rows = [];
+            const walk = (parent, depth) => {
+                for (const folder of this.folderChildren(parent)) {
+                    if (filtering && !count(folder.id)) continue;
+                    const open = filtering || this.isFolderOpen(folder.id);
+                    rows.push({ kind: "folder", key: "g:" + folder.id, folder, depth, open });
+                    if (!open && !all) continue;
+                    walk(folder.id, depth + 1);
+                    for (const family of inFolder.get(folder.id) || []) {
+                        rows.push({ kind: "family", key: "s:" + family.name, family, depth: depth + 1 });
+                    }
+                }
+            };
+            walk(null, 0);
+            return rows;
+        },
+        foldersOpen: (() => {
+            try { return JSON.parse(localStorage.getItem("mucli-session-folders") || "{}") || {}; }
+            catch (e) { return {}; }
+        })(),
+        isFolderOpen(id) { return (this.foldersOpen || {})[id] !== false; },
+        toggleFolder(id) {
+            this.foldersOpen = { ...this.foldersOpen, [id]: !this.isFolderOpen(id) };
+            try { localStorage.setItem("mucli-session-folders", JSON.stringify(this.foldersOpen)); }
+            catch (e) { /* private mode */ }
+        },
+        async _folderCall(method, url, body) {
+            let token = "";
+            try { token = (await (await fetch("/api/csrf", { credentials: "same-origin" })).json()).token || ""; }
+            catch (e) { /* the server answers with the reason */ }
+            const r = await fetch(url, {
+                method,
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json", "x-mucli-csrf": token },
+                body: body === undefined ? undefined : JSON.stringify(body),
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) {
+                Alpine.store("toast").show(data.detail || `Group change failed (${r.status})`, "error", 6000);
+                return null;
+            }
+            if (data.groups) { this.folders = data.groups; this.members = data.members || {}; }
+            if (Array.isArray(data.order)) this.listOrder = data.order;
+            return data;
+        },
+        createFolder(name, parent = null, sessions = []) {
+            return this._folderCall("POST", "/api/session-groups", { name, parent, sessions });
+        },
+        renameFolder(id, name) {
+            return this._folderCall("PATCH", `/api/session-groups/${encodeURIComponent(id)}`, { name });
+        },
+        moveFolder(id, parent) {
+            return this._folderCall("PATCH", `/api/session-groups/${encodeURIComponent(id)}`, { parent: parent || null });
+        },
+        deleteFolder(id) {
+            return this._folderCall("DELETE", `/api/session-groups/${encodeURIComponent(id)}`);
+        },
+        moveSessions(names, group) {
+            return this._folderCall("PUT", "/api/session-groups/members", { sessions: names, group: group || null });
+        },
+        // Drag and drop: a session (with its threads) or a group onto a group, or onto the
+        // list's own sections to take it out of every group.
+        dragging: null,
+        dragStart(event, kind, id) {
+            this.dragging = { kind, id };
+            if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", id);
+            }
+        },
+        dragEnd() { this.dragging = null; this.dropTarget = null; this.dropAt = null; },
+        dropTarget: null,
+        canDrop(target) {
+            const d = this.dragging;
+            if (!d || d.kind === "thread") return false;
+            if (d.kind === "session") return (this.members[d.id] || null) !== (target || null);
+            // A group never goes inside itself or its own sub-groups.
+            for (let g = target; g; g = (this.folders.find(x => x.id === g) || {}).parent) {
+                if (g === d.id) return false;
+            }
+            return ((this.folders.find(x => x.id === d.id) || {}).parent || null) !== (target || null);
+        },
+        dragOver(event, target) {
+            if (!this.canDrop(target)) return;
+            event.preventDefault();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+            this.dropTarget = target || "";
+        },
+        async drop(event, target) {
+            const d = this.dragging;
+            this.dragEnd();
+            if (!d || !this.canDrop.call({ ...this, dragging: d }, target)) return;
+            event.preventDefault();
+            if (d.kind === "session") await this.moveSessions([d.id], target);
+            else await this.moveFolder(d.id, target);
+        },
+        // Reordering: a session drops before or after another session, a thread among its own
+        // session's threads, a group before or after another group (or into it, mid-row). The
+        // session and thread order is saved; a session dropped beside a grouped one joins its group.
+        dropAt: null,
+        dropPlace(event, middle) {
+            const el = event.currentTarget;
+            const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            const y = rect && rect.height ? (event.clientY - rect.top) / rect.height : 1;
+            if (middle && y > 0.25 && y < 0.75) return "into";
+            return y < 0.5 ? "before" : "after";
+        },
+        _threadParent(name) {
+            return (this.list.find(s => s.name === name) || {}).thread_parent || "";
+        },
+        _folderWithin(id, ancestor) {
+            for (let g = id; g; g = (this.folders.find(x => x.id === g) || {}).parent) if (g === ancestor) return true;
+            return false;
+        },
+        canReorder(kind, id) {
+            const d = this.dragging;
+            if (!d || d.kind !== kind || d.id === id) return false;
+            if (kind === "thread") return this._threadParent(d.id) === this._threadParent(id);
+            if (kind === "group") return !this._folderWithin(id, d.id);
+            return true;
+        },
+        rowDragOver(event, kind, id) {
+            const d = this.dragging;
+            if (kind === "group" && d && d.kind === "session") return this.dragOver(event, id);
+            if (!this.canReorder(kind, id)) return;
+            const place = this.dropPlace(event, kind === "group");
+            if (place === "into" && !this.canDrop(id)) { this.dropAt = null; this.dropTarget = null; return; }
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+            this.dropAt = place === "into" ? null : { id, place };
+            this.dropTarget = place === "into" ? id : null;
+        },
+        async rowDrop(event, kind, id) {
+            const d = this.dragging;
+            if (kind === "group" && d && d.kind === "session") return this.drop(event, id);
+            const ok = this.canReorder(kind, id);
+            const place = ok ? this.dropPlace(event, kind === "group") : null;
+            const into = place === "into" && this.canDrop(id);
+            this.dragEnd();
+            if (!ok || (place === "into" && !into)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (kind === "group") {
+                if (into) return this.moveFolder(d.id, id);
+                const parent = (this.folders.find(g => g.id === id) || {}).parent || null;
+                const siblings = this.folderChildren(parent).filter(g => g.id !== d.id);
+                const order = siblings.findIndex(g => g.id === id) + (place === "after" ? 1 : 0);
+                return this._folderCall("PATCH", `/api/session-groups/${encodeURIComponent(d.id)}`, { parent, order });
+            }
+            const roots = this.tree.map(s => ({ name: s.name, threads: (s.threads || []).map(x => x.name) }));
+            const move = names => {
+                names.splice(names.indexOf(d.id), 1);
+                names.splice(names.indexOf(id) + (place === "after" ? 1 : 0), 0, d.id);
+            };
+            if (kind === "thread") {
+                const family = roots.find(s => s.name === this._threadParent(id));
+                if (!family) return;
+                move(family.threads);
+            } else {
+                const names = roots.map(s => s.name);
+                move(names);
+                roots.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
+            }
+            await this.saveOrder(roots.flatMap(s => [s.name, ...s.threads]));
+            const group = this.members[id] || null;
+            if (kind === "session" && (this.members[d.id] || null) !== group) await this.moveSessions([d.id], group);
+        },
+        saveOrder(names) {
+            this.listOrder = names;
+            return this._folderCall("PUT", "/api/session-groups/order", { sessions: names });
+        },
+        // The "…" menu for a session, thread or group: every action in one place.
+        menu: { open: false, x: 0, y: 0, kind: "", name: "", id: "" },
+        openMenu(event, kind, target) {
+            _menuAnchor = event && event.currentTarget;
+            const rect = _menuAnchor && _menuAnchor.getBoundingClientRect ? _menuAnchor.getBoundingClientRect() : null;
+            const x = rect ? rect.right : (event && event.clientX) || 0;
+            const y = rect ? rect.bottom + 4 : (event && event.clientY) || 0;
+            this.menu = {
+                open: true,
+                x: Math.max(8, Math.min(x - 220, window.innerWidth - 240)),
+                y: Math.max(8, Math.min(y, window.innerHeight - 320)),
+                kind,
+                name: kind === "group" ? "" : target.name,
+                id: kind === "group" ? target.id : "",
+            };
+        },
+        closeMenu(refocus = true) {
+            this.menu = { ...this.menu, open: false };
+            if (refocus && _menuAnchor && _menuAnchor.focus) _menuAnchor.focus();
+            _menuAnchor = null;
+        },
+        menuItems() {
+            const m = this.menu;
+            if (!m.open) return [];
+            if (m.kind === "group") {
+                return [
+                    { act: "new-sub", label: "New group inside", icon: "folder" },
+                    { act: "rename", label: "Rename", icon: "pencil" },
+                    ...(this.folders.find(g => g.id === m.id) || {}).parent
+                        ? [{ act: "to-top", label: "Move to top level", icon: "arrow-up" }] : [],
+                    { sep: true },
+                    { act: "delete-group", label: "Delete group", icon: "trash-2", tone: "danger",
+                      hint: "Its sessions stay" },
+                ];
+            }
+            const s = (this.list || []).find(x => x.name === m.name) || { name: m.name };
+            const thread = !!s.thread_parent;
+            const current = s.name === (Alpine.store("chat").currentName || this.current);
+            const items = [];
+            if (!thread) items.push({ act: "new-thread", label: "New thread", icon: "git-branch" });
+            if (this.isLoaded(s.name) && !current) items.push({ act: "unload", label: "Unload", icon: "log-out" });
+            if (!thread) {
+                const here = this.members[s.name] || null;
+                items.push({ sep: true }, { heading: "Move to group" });
+                const add = (parent, depth) => {
+                    for (const g of this.folderChildren(parent)) {
+                        items.push({ act: "move", group: g.id, label: g.name, icon: "folder", depth,
+                                     checked: g.id === here });
+                        add(g.id, depth + 1);
+                    }
+                };
+                add(null, 0);
+                items.push({ act: "new-group", label: "New group…", icon: "plus" });
+                if (here) items.push({ act: "ungroup", label: "Remove from group", icon: "x" });
+            }
+            items.push({ sep: true });
+            if (s.archived_at) items.push({ act: "restore", label: "Restore", icon: "rotate-ccw" });
+            else items.push({ act: "archive", label: "Archive", icon: "archive", disabled: current,
+                              hint: current ? "Open another session first" : "" });
+            items.push({ act: "delete", label: "Delete", icon: "trash-2", tone: "danger", disabled: current,
+                         hint: current ? "Open another session first" : "" });
+            return items;
+        },
+        async runMenu(item, event) {
+            const m = { ...this.menu };
+            if (!item || item.disabled || !item.act) return;
+            const anchor = _menuAnchor;
+            this.closeMenu(item.act !== "delete" && item.act !== "delete-group");
+            const s = (this.list || []).find(x => x.name === m.name) || { name: m.name, threads: [] };
+            const family = this.tree.find(f => f.name === m.name);
+            switch (item.act) {
+                case "new-thread": return Alpine.store("threads").create(m.name);
+                case "unload": return this.unload(m.name);
+                case "archive": return this.setArchived(m.name, true);
+                case "restore": return this.setArchived(m.name, false);
+                case "move": return this.moveSessions([m.name], item.group);
+                case "ungroup": return this.moveSessions([m.name], null);
+                case "new-group":
+                    return this.askName("New group", "", anchor, name => this.createFolder(name, null, [m.name]));
+                case "new-sub":
+                    this.foldersOpen = { ...this.foldersOpen, [m.id]: true };
+                    return this.askName("New group", "", anchor, name => this.createFolder(name, m.id));
+                case "rename": {
+                    const g = this.folders.find(x => x.id === m.id);
+                    return this.askName("Rename group", g ? g.name : "", anchor, name => this.renameFolder(m.id, name));
+                }
+                case "to-top": return this.moveFolder(m.id, null);
+                case "delete-group": {
+                    const g = this.folders.find(x => x.id === m.id);
+                    return Alpine.store("confirm").ask(`Delete group '${g ? g.name : ""}'? Its sessions stay.`, event,
+                        () => this.deleteFolder(m.id), { danger: true });
+                }
+                case "delete": {
+                    const label = s.thread_parent ? `thread '${s.thread_title || s.name}'` : `session '${s.name}'`;
+                    const tail = family && family.threads.length ? " Its threads stay." : "";
+                    return Alpine.store("confirm").ask(`Delete ${label}?${tail}`, event,
+                        () => this.remove(m.name), { danger: true });
+                }
+            }
+        },
+        // A small name field next to the menu's button: Enter saves, Escape cancels.
+        naming: { open: false, title: "", value: "", x: 0, y: 0 },
+        askName(title, value, anchor, onSave) {
+            _menuNamed = onSave;
+            _menuAnchor = anchor;
+            const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+            this.naming = {
+                open: true, title, value,
+                x: Math.max(8, Math.min((rect ? rect.right : 0) - 260, window.innerWidth - 280)),
+                y: Math.max(8, Math.min((rect ? rect.bottom : 0) + 4, window.innerHeight - 140)),
+            };
+        },
+        async saveName() {
+            const value = String(this.naming.value || "").trim();
+            const done = _menuNamed;
+            if (!value || !done) return;
+            this.naming = { ...this.naming, open: false };
+            _menuNamed = null;
+            await done(value);
+            if (_menuAnchor && _menuAnchor.focus) _menuAnchor.focus();
+        },
+        cancelName() {
+            this.naming = { ...this.naming, open: false };
+            _menuNamed = null;
+            if (_menuAnchor && _menuAnchor.focus) _menuAnchor.focus();
+        },
+        // Arrow keys walk the menu's enabled items; Home/End jump.
+        menuFocus(root, step) {
+            const items = Array.from(root.querySelectorAll(".w-menu__item:not(:disabled)"));
+            if (!items.length) return;
+            const at = items.indexOf(root.ownerDocument.activeElement);
+            const next = step === "first" ? 0 : step === "last" ? items.length - 1
+                : (at + step + items.length) % items.length;
+            items[next].focus();
         },
         // Each group collapses; open by default, the person's choice is remembered, and a
         // filter opens both so every match shows.
@@ -2216,15 +2583,6 @@ document.addEventListener("alpine:init", () => {
         },
         toggleFamily(family, q = "") {
             this.setExpanded(family.name, !this.isExpanded(family, q));
-        },
-        // What a collapsed family's hidden threads are doing, for its count:
-        // attention (one needs you) > running > neutral.
-        familyTone(family) {
-            const prompts = Alpine.store("prompts").queue || [];
-            const threads = family.threads || [];
-            if (threads.some(t => prompts.some(p => p.session_name === t.name))) return "attention";
-            if (threads.some(t => this.isBusy(t.name))) return "running";
-            return null;
         },
         // Outcomes seen live in this tab win over the (older) server snapshot.
         _liveOutcomes() {

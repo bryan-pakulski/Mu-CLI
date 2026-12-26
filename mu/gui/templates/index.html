@@ -60,6 +60,12 @@
      @click="$store.sessions.switchTo(s.name); $store.layout.closeMobileSidebar()"
      @keydown.enter.prevent="$el.click()"
      @keydown.space.prevent="$el.click()"
+     draggable="true"
+     :data-drop-at="$store.sessions.dropAt && $store.sessions.dropAt.id === s.name ? $store.sessions.dropAt.place : null"
+     @dragstart.stop="$store.sessions.dragStart($event, '{{ 'thread' if thread else 'session' }}', s.name)"
+     @dragend="$store.sessions.dragEnd()"
+     @dragover="$store.sessions.rowDragOver($event, '{{ 'thread' if thread else 'session' }}', s.name)"
+     @drop="$store.sessions.rowDrop($event, '{{ 'thread' if thread else 'session' }}', s.name)"
      role="button" tabindex="0"
      {% if thread -%}
      :title="(s.thread_title || s.name) + ' · thread of ' + s.thread_parent + ($store.sessions.state(s.name) ? ' · ' + $store.sessions.state(s.name).hint : '')"
@@ -84,11 +90,6 @@
         <span class="w-session__when" x-show="$store.sessions.when(s)" x-text="$store.sessions.when(s)"
               :title="$store.sessions.activeAt(s) ? 'Last active ' + new Date($store.sessions.activeAt(s) * 1000).toLocaleString() : ''"></span>
         {% if not thread -%}
-        <span class="w-count w-session__threadcount"
-              x-show="s.threads.length && !$store.sessions.isExpanded(s, q)"
-              :data-tone="$store.sessions.familyTone(s)"
-              x-text="s.threads.length"
-              :aria-label="s.threads.length + (s.threads.length === 1 ? ' thread' : ' threads') + ($store.sessions.familyTone(s) === 'attention' ? ', one needs you' : $store.sessions.familyTone(s) === 'running' ? ', running' : '')"></span>
         {%- else -%}
         <span class="w-session__unread" x-show="$store.threads.unread(s.name)"
               x-text="$store.threads.unread(s.name)"
@@ -111,33 +112,12 @@
             </span>
         </template>
     </span>
-    <span class="row-actions w-session__actions">
-        {% if not thread -%}
-        <button type="button" class="row-action w-session__action"
-                title="New thread" :aria-label="'New thread in ' + s.name"
-                @click.stop="$store.threads.create(s.name)">{{ w.icon("git-branch", size="sm") }}</button>
-        {%- endif %}
-        <button type="button" class="row-action w-session__action"
-                x-show="$store.sessions.isLoaded(s.name) && s.name !== $store.chat.currentName"
-                title="Unload {{ 'thread' if thread else 'session' }}" :aria-label="'Unload ' + s.name"
-                @click.stop="$store.sessions.unload(s.name)">unload</button>
-        <button type="button" class="row-action w-session__action"
-                x-show="!s.archived_at && !s.archive_holder" :disabled="s.name === $store.chat.currentName"
-                title="Archive {{ 'thread' if thread else 'session and its threads' }}" :aria-label="'Archive ' + s.name"
-                @click.stop="$store.sessions.setArchived(s.name, true)">{{ w.icon("archive", size="sm") }}</button>
-        <button type="button" class="row-action w-session__action"
-                x-show="s.archived_at" title="Restore {{ 'thread' if thread else 'session and its threads' }}"
-                :aria-label="'Restore ' + s.name"
-                @click.stop="$store.sessions.setArchived(s.name, false)">restore</button>
-        <button type="button" class="row-action row-action-danger w-session__action" data-tone="danger"
-                :disabled="s.name === $store.chat.currentName"
-                title="Delete {{ 'thread' if thread else 'session' }}" :aria-label="'Delete ' + s.name"
-                {% if thread -%}
-                @click.stop="$store.confirm.ask(`Delete thread '${s.thread_title || s.name}'?`, $event, () => $store.sessions.remove(s.name), {danger:true})"
-                {%- else -%}
-                @click.stop="$store.confirm.ask(`Delete session '${s.name}'?` + (s.threads.length ? ' Its threads stay.' : ''), $event, () => $store.sessions.remove(s.name), {danger:true})"
-                {%- endif %}>×</button>
-    </span>
+    <button type="button" class="w-session__more"
+            :aria-label="'More for ' + ({{ 's.thread_title || s.name' if thread else 's.name' }})"
+            aria-haspopup="menu"
+            :aria-expanded="String($store.sessions.menu.open && $store.sessions.menu.name === s.name)"
+            @click.stop="$store.sessions.openMenu($event, 'session', s)"
+            @keydown.enter.stop @keydown.space.stop>{{ w.icon("more-horizontal", size="sm") }}</button>
 </div>
 {%- endmacro %}
 <div class="sidebar product-sidebar w-chat-sidebar">
@@ -145,6 +125,9 @@
              x-data="{ q: '' }">
         <div class="nav-section-title w-sessions__head">
             <span class="w-sessions__title" id="w-sessions-title">Sessions</span>
+            <button type="button" class="nav-action w-sessions__add"
+                    @click="$store.sessions.askName('New group', '', $event.currentTarget, name => $store.sessions.createFolder(name))"
+                    title="New group" aria-label="New group">{{ w.icon("folder-plus", size="sm") }}</button>
             <button type="button" class="nav-action sidebar-new-session w-sessions__add"
                     @click="$store.sessions.deactivate()"
                     title="New session" aria-label="New session">{{ w.icon("plus", size="sm") }}</button>
@@ -153,10 +136,53 @@
         <input type="search" class="w-sessions__filter" placeholder="Filter sessions" aria-label="Filter sessions"
                x-show="$store.sessions.list.length > 8" x-cloak x-model="q"
                @keydown.escape.stop="q = ''">
-        {#- Loaded sessions first, a divider, then the rest; each group and each
-            session's threads collapse. -#}
+        {#- Person-made groups first (they nest and hold sessions), then loaded sessions,
+            then the rest. Every row has one "…" menu; sessions and groups drag between groups. -#}
+        <ul class="w-sessions w-folders" x-show="$store.sessions.folders.length" x-cloak>
+            <template x-for="r in $store.sessions.folderRows(q)" :key="r.key">
+                <li :style="'--depth:' + r.depth" :class="r.kind === 'folder' ? 'w-folder' : 'w-session-family'">
+                    <template x-if="r.kind === 'folder'">
+                        <div class="w-folder__row" draggable="true"
+                             :data-drop="$store.sessions.dropTarget === r.folder.id ? 'over' : null"
+                             :data-drop-at="$store.sessions.dropAt && $store.sessions.dropAt.id === r.folder.id ? $store.sessions.dropAt.place : null"
+                             @dragstart.stop="$store.sessions.dragStart($event, 'group', r.folder.id)"
+                             @dragend="$store.sessions.dragEnd()"
+                             @dragover="$store.sessions.rowDragOver($event, 'group', r.folder.id)"
+                             @dragleave="$store.sessions.dropTarget = null"
+                             @drop="$store.sessions.rowDrop($event, 'group', r.folder.id)">
+                            <button type="button" class="w-folder__head"
+                                    :aria-expanded="String(r.open)"
+                                    @click="$store.sessions.toggleFolder(r.folder.id)">
+                                <span class="w-session-group__twisty" aria-hidden="true">{{ w.icon("chevron-right", size="sm") }}</span>
+                                <span class="w-folder__icon" aria-hidden="true">{{ w.icon("folder", size="sm") }}</span>
+                                <span class="w-folder__name" x-text="r.folder.name"></span>
+                            </button>
+                            <button type="button" class="w-session__more" aria-haspopup="menu"
+                                    :aria-label="'More for group ' + r.folder.name"
+                                    :aria-expanded="String($store.sessions.menu.open && $store.sessions.menu.id === r.folder.id)"
+                                    @click.stop="$store.sessions.openMenu($event, 'group', r.folder)">{{ w.icon("more-horizontal", size="sm") }}</button>
+                        </div>
+                    </template>
+                    <template x-for="s in (r.kind === 'family' ? [r.family] : [])" :key="s.name">
+                        <div>
+                            {{ session_row(false) }}
+                            <ul class="w-session__threads" role="group" :aria-label="'Threads of ' + s.name"
+                                x-show="s.threads.length && $store.sessions.isExpanded(s, q)" x-cloak>
+                                <template x-for="s in s.threads" :key="s.name">
+                                    <li>{{ session_row(true) }}</li>
+                                </template>
+                            </ul>
+                        </div>
+                    </template>
+                </li>
+            </template>
+        </ul>
         <template x-for="g in $store.sessions.groups(q)" :key="g.key">
-            <div class="w-session-group" :data-group="g.key">
+            <div class="w-session-group" :data-group="g.key"
+                 :data-drop="$store.sessions.dropTarget === '' && g.key !== 'archived' ? 'over' : null"
+                 @dragover="g.key !== 'archived' && $store.sessions.dragOver($event, null)"
+                 @dragleave="$store.sessions.dropTarget = null"
+                 @drop="g.key !== 'archived' && $store.sessions.drop($event, null)">
                 <button type="button" class="w-session-group__head"
                         :aria-expanded="String($store.sessions.isGroupOpen(g.key, q))"
                         :aria-controls="'w-session-group-' + g.key"
@@ -181,6 +207,54 @@
                 </ul>
             </div>
         </template>
+
+        {#- The "…" menu, one for the whole list. -#}
+        <div class="w-menu w-session-menu" role="menu" x-show="$store.sessions.menu.open" x-cloak
+             :style="`left:${$store.sessions.menu.x}px;top:${$store.sessions.menu.y}px`"
+             :aria-label="$store.sessions.menu.kind === 'group' ? 'Group actions' : 'Session actions'"
+             x-effect="$store.sessions.menu.open && $nextTick(() => $store.sessions.menuFocus($el, 'first'))"
+             @click.outside="$store.sessions.closeMenu(false)"
+             @keydown.escape.prevent.stop="$store.sessions.closeMenu()"
+             @keydown.arrow-down.prevent="$store.sessions.menuFocus($el, 1)"
+             @keydown.arrow-up.prevent="$store.sessions.menuFocus($el, -1)"
+             @keydown.home.prevent="$store.sessions.menuFocus($el, 'first')"
+             @keydown.end.prevent="$store.sessions.menuFocus($el, 'last')"
+             @keydown.tab="$store.sessions.closeMenu(false)">
+            <template x-for="(item, i) in $store.sessions.menuItems()" :key="i">
+                <div class="w-session-menu__slot">
+                    <template x-if="item.sep"><hr class="w-menu__separator"></template>
+                    <template x-if="item.heading"><div class="w-menu__heading" x-text="item.heading"></div></template>
+                    <template x-if="item.act">
+                        <button type="button" class="w-menu__item" tabindex="-1"
+                                :role="item.act === 'move' ? 'menuitemradio' : 'menuitem'"
+                                :aria-checked="item.act === 'move' ? String(!!item.checked) : null"
+                                :data-tone="item.tone || null" :disabled="item.disabled === true"
+                                :title="item.hint || null" :style="item.depth ? '--depth:' + item.depth : null"
+                                @click="$store.sessions.runMenu(item, $event)">
+                            <svg class="w-icon" data-size="sm" aria-hidden="true" focusable="false"><use :href="'/static/icons/wash.svg#i-' + (item.checked ? 'check' : item.icon)"></use></svg>
+                            <span class="w-menu__label" x-text="item.label"></span>
+                        </button>
+                    </template>
+                </div>
+            </template>
+        </div>
+
+        {#- A name field for new and renamed groups. -#}
+        <form class="w-menu w-session-naming" x-show="$store.sessions.naming.open" x-cloak
+              :style="`left:${$store.sessions.naming.x}px;top:${$store.sessions.naming.y}px`"
+              @submit.prevent="$store.sessions.saveName()"
+              @click.outside="$store.sessions.cancelName()"
+              @keydown.escape.prevent.stop="$store.sessions.cancelName()">
+            <label class="w-menu__heading" for="w-session-naming-input" x-text="$store.sessions.naming.title"></label>
+            <input id="w-session-naming-input" class="w-input" type="text" maxlength="80" autocomplete="off"
+                   x-model="$store.sessions.naming.value"
+                   x-effect="$store.sessions.naming.open && $nextTick(() => $el.focus())">
+            <div class="w-session-naming__actions">
+                <button type="button" class="w-textbtn" @click="$store.sessions.cancelName()">Cancel</button>
+                <button type="submit" class="w-btn" data-variant="primary" data-size="sm"
+                        :disabled="!String($store.sessions.naming.value || '').trim()">Save</button>
+            </div>
+        </form>
     </section>
 </div>
 {% endif %}{% endblock %}

@@ -2162,6 +2162,8 @@ async def delete_session(
             # while it persists).
             try:
                 shutil.rmtree(session_dir)
+                from mu.session import groups as _session_groups
+                _session_groups.forget(name)
                 # Threads parity: if the deleted session was a member of a
                 # thread group, drop its coordination row now — otherwise the
                 # group roster keeps a ghost row pointing at a deleted session

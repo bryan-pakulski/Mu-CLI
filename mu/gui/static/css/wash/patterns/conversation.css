@@ -163,55 +163,6 @@
 .nav-item .u:hover {
     color: var(--wash-ink);
 }
-.nav-item .row-actions {
-    margin-left: auto;
-    pointer-events: none;
-}
-.nav-item .row-actions:where(:not(.w-session__actions)) {
-    display: inline-flex;
-    gap: 2px;
-    opacity: 0;
-    transition: opacity var(--wash-motion-micro) var(--wash-ease-small);
-}
-.nav-item:hover .row-actions {
-    pointer-events: auto;
-}
-.nav-item:hover .row-actions:where(:not(.w-session__actions)) {
-    opacity: 1;
-}
-.nav-item:focus-within .row-actions {
-    pointer-events: auto;
-}
-.nav-item:focus-within .row-actions:where(:not(.w-session__actions)) {
-    opacity: 1;
-}
-.nav-item:focus .row-actions {
-    pointer-events: auto;
-}
-.nav-item:focus .row-actions:where(:not(.w-session__actions)) {
-    opacity: 1;
-}
-.nav-item .row-action:where(:not(.w-session__action)) {
-    border: 0;
-    background: transparent;
-    color: var(--wash-ink-3);
-    font: inherit;
-    font-size: var(--wash-type-caption-size);
-    padding: 2px var(--wash-space-1);
-    border-radius: var(--wash-radius-sm);
-    cursor: pointer;
-}
-.nav-item .row-action:hover:where(:not(.w-session__action)) {
-    color: var(--wash-ink);
-    background: var(--w-glass-fill-subtle);
-}
-.nav-item .row-action-danger:hover:where(:not(.w-session__action)) {
-    color: var(--wash-danger-ink);
-}
-.nav-item .row-action:disabled:where(:not(.w-session__action)) {
-    opacity: 0.35;
-    cursor: not-allowed;
-}
 .nav-item .prompt-badge {
     font-size: var(--wash-type-caption-size);
     margin-left: var(--wash-space-1);

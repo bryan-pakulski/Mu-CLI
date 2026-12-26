@@ -7,6 +7,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Request
 
+from mu.session import groups as session_groups
 from mu.session.archive import archived_at, set_archived
 
 from mu.session.visibility import is_user_visible_session
@@ -65,6 +66,7 @@ async def list_user_sessions(request: Request):
     awaiting = {name for name in legacy._awaiting_session_names(request) if _visible(state, name)}
     current_name = state.current_session_name
     current = current_name if current_name and _visible(state, current_name) else None
+    members = session_groups.snapshot()["members"]
 
     return {
         "current": current,
@@ -83,6 +85,7 @@ async def list_user_sessions(request: Request):
                     awaiting_names=awaiting,
                 ),
                 "thread_parent": parents.get(os.path.basename(os.path.dirname(path)), ""),
+                "group": members.get(os.path.basename(os.path.dirname(path))),
                 "archived_at": archived_at(os.path.dirname(path)),
             }
             for path in paths

@@ -33,6 +33,7 @@ from .routers import (
     containers as containers_router,
     debug as debug_router,
     sandbox as sandbox_router,
+    session_groups as session_groups_router,
     mode_state as mode_state_router,
     design as design_router,
     devices as devices_router,
@@ -240,6 +241,7 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
     app.include_router(loop_router.router, prefix="/api/loop", tags=["loop"])
     app.include_router(debug_router.router, prefix="/api/debug", tags=["debug"])
     app.include_router(sandbox_router.router, tags=["sandbox"])
+    app.include_router(session_groups_router.router, tags=["session-groups"])
     sandbox_router.publish_changes(bus)
     sandbox_router.publish_grants(bus)
     app.include_router(mode_state_router.router, prefix="/api/mode-state", tags=["mode-state"])

@@ -1756,10 +1756,24 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
         return True
 
     def clear_current_history(self):
+        """Start the conversation over: drop history and every piece of
+        state derived from it (summary, checkpoint, retention, working
+        memory, plan, pinned goal, cached tool results). Session settings,
+        workspace, feature/teacher records and the durable Memory Ledger
+        are kept."""
         logger.info(f"Clearing history for session: {self.current_session_name}")
         self.history = []
         self.conversation_summary = ""
         self.summary_anchor = 0
+        self.context_retention = {}
+        self.context_checkpoint = {}
+        self.protected_indices = set()
+        self.collation_buffer = CollationBuffer()
+        self.task_memory = TaskMemoryStore()
+        self.turn_scratchpad = ScratchpadStore()
+        self.tool_result_cache = ToolResultCache()
+        self.mode_state.clear()
+        self.variables.pop("session_goal", None)
         self.token_counts = {
             "input": 0,
             "output": 0,
@@ -1771,37 +1785,6 @@ class SessionManager(HistoryMixin, HistorySearchMixin):
         self.save_history()
         if self.ui:
             self.ui.show_info("Current chat history cleared.")
-
-    def reset_current_session_state(self):
-        logger.info(f"Resetting session state for session: {self.current_session_name}")
-        self.history = []
-        self.conversation_summary = ""
-        self.summary_anchor = 0
-        self.folder_context = FolderContext()
-        self.collation_buffer = CollationBuffer()
-        self.task_memory = TaskMemoryStore()
-        self.turn_scratchpad = ScratchpadStore()
-        self.token_counts = {
-            "input": 0,
-            "output": 0,
-            "total": 0,
-            "total_cost": 0.0,
-            "cached": 0,
-            "reasoning": 0,
-        }
-        self.feature_state = None
-        self.feature_registry = {}
-        self.active_feature_id = None
-        self.teacher_state = None
-        self.teacher_registry = {}
-        self.active_course_id = None
-
-        feature_root = self.get_feature_metadata_root()
-        if os.path.isdir(feature_root):
-            for entry in glob.glob(os.path.join(feature_root, "*.json")):
-                os.remove(entry)
-
-        self.save_history()
 
     # History summarization & token-budget rolling moved to
     # mu/session/history.py (HistoryMixin). See top of file for the import.

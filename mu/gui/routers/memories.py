@@ -193,6 +193,40 @@ async def memory_action(
     return {"ok": True, "memory": item.to_dict()}
 
 
+@router.get("/memory-review")
+async def memory_review(session=Depends(require_session)) -> Dict[str, Any]:
+    """Model memories that look like clutter, with the reasons each was flagged."""
+    rows = _service(session).review(session)
+    counts: Dict[str, int] = {}
+    for row in rows:
+        for reason in row["reasons"]:
+            counts[reason] = counts.get(reason, 0) + 1
+    return {
+        "counts": counts,
+        "items": [{"memory": r["memory"].to_dict(), "reasons": r["reasons"]} for r in rows],
+    }
+
+
+@router.post("/memory-review/archive")
+async def memory_review_archive(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+    session=Depends(require_session),
+) -> Dict[str, Any]:
+    """Archive flagged memories: all of them, those with one reason, or the given ids."""
+    ids = [str(i) for i in (payload.get("ids") or [])]
+    reason = str(payload.get("reason") or "all")
+    try:
+        archived = _service(session).archive_reviewed(
+            session, reason=reason, ids=ids, actor="user"
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    for item in archived:
+        await _changed(request, session, item.id, "archive")
+    return {"ok": True, "archived": [item.id for item in archived]}
+
+
 @router.get("/memory-events")
 async def memory_events(
     memory_id: str = Query(default=""),

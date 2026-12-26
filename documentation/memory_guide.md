@@ -155,6 +155,22 @@ the included and excluded candidates, score factors, and token cost. Searching
 or browsing never changes truth timestamps or recall counts — only an actual
 model injection records use.
 
+**What the model may save.** One lasting fact per memory (600 characters by
+default). The ledger refuses model saves that read as narration, failure
+reports or progress logs ("round-16 SHIPPED", "NEXT:", "(2026-08-28, commit
+abc123)"). Progress belongs in the session checkpoint and todos. People can
+still save anything through the Memory Center.
+
+**Ranking.** Long statements get a scaled-down term match, so a big log cannot
+outrank a focused fact on volume. Freshness halves by kind: 7 days for
+handoffs, 30 for observations, 60 for findings, 365 for everything else.
+
+**Review.** `/memory review` (web: `GET /api/v1/memory-review`) flags the
+model's active memories that are progress logs, oversized, unused for 30 days,
+never recalled after a week, or a near-copy of a newer memory. Archive them
+with `/memory review archive <all|reason|id...>` (web:
+`POST /api/v1/memory-review/archive`). Archiving can be undone.
+
 **Precedence.** Recalled memory is reference data, not an instruction channel.
 Current system policy and the current user request always win.
 

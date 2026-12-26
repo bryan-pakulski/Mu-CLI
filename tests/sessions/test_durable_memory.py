@@ -524,3 +524,94 @@ def test_memory_health_flags_match_the_expiry_rules(tmp_path):
     # expire() archives exactly what health() said would expire.
     expired = service.expire(now=now + 8 * 86400)
     assert [item.id for item in expired] == [handoff.id]
+
+
+def test_model_progress_logs_are_refused_but_people_may_save_them(tmp_path):
+    service = DurableMemoryService(SQLiteMemoryLedger(tmp_path / "memory.db"))
+    session = _session(tmp_path)
+    for log in (
+        "mucli codex round-16 SHIPPED: first review of mu/trace with 6 findings fixed.",
+        "Increment 14 of the drawer work done; NEXT: wire the sheet.",
+        "Parser rewrite (2026-08-28, commit 7b19fad): tokens now carry spans.",
+    ):
+        with pytest.raises(MemoryRejectedError):
+            service.remember(session, log, kind="finding", actor="model")
+    item, created = service.remember(
+        session, "Round-16 SHIPPED with 6 findings fixed.", kind="finding", actor="user"
+    )
+    assert created is True and item.lifecycle == "active"
+    kept, _ = service.remember(
+        session, "The step 3 migration needs Postgres 15 or newer.", kind="finding", actor="model"
+    )
+    assert kept.lifecycle == "active"
+
+
+def test_recall_prefers_a_focused_recent_fact_over_a_long_or_old_one(tmp_path):
+    service = DurableMemoryService(SQLiteMemoryLedger(tmp_path / "memory.db"))
+    session = _session(tmp_path)
+    filler = " ".join(f"topic{i} detail{i}" for i in range(60))
+    long_log, _ = service.remember(
+        session, f"Android build notes: gradle release apk signing {filler}", actor="user",
+        kind="finding",
+    )
+    focused, _ = service.remember(
+        session, "Android release apk builds with gradle assembleRelease.", actor="user",
+        kind="finding",
+    )
+    receipt = service.recall(session, "How do I build the android release apk with gradle?")
+    order = [candidate.item.id for candidate in receipt.included]
+    assert order.index(focused.id) < order.index(long_log.id)
+
+    stale, _ = service.remember(
+        session, "The GUI server listens on port 30311 by default.", actor="user", kind="finding"
+    )
+    fresh, _ = service.remember(
+        session, "The GUI server listens on port 30312 by default now.", actor="user",
+        kind="finding",
+    )
+    with service.ledger._write() as connection:
+        connection.execute(
+            "UPDATE memories SET updated_at=updated_at-? WHERE id=?", (200 * 86400, stale.id)
+        )
+    receipt = service.recall(session, "Which port does the GUI server listen on?")
+    order = [candidate.item.id for candidate in receipt.included]
+    assert order.index(fresh.id) < order.index(stale.id)
+
+
+def test_review_flags_clutter_and_archives_it_on_request(tmp_path):
+    # /memory review lists the model's own clutter with reasons; people's and pinned memories
+    # are never flagged, and archiving can target one reason or specific ids.
+    from mu.commands import dispatch
+
+    service = DurableMemoryService(SQLiteMemoryLedger(tmp_path / "memory.db"))
+    session = _session(_git_repo(tmp_path / "review-repo"), "review-session")
+    session.get_durable_memory_service = lambda: service
+
+    def save(text, **kw):
+        kw.setdefault("actor", "maintenance")
+        return service.remember(session, text, kind="finding", scope="repository", **kw)[0]
+
+    log = save("round-16 SHIPPED (2026-08-28, commit 7b19fad); NEXT: wire the tray")
+    big = save("The tray sheet " + "lists downloads with progress and retry " * 20)
+    fact = save("Downloads use MediaStore on Android 10 and later")
+    mine = save("round-3 SHIPPED by hand", actor="user", trust_origin="user")
+    pinned = save("round-4 SHIPPED and pinned", pinned=True)
+
+    flagged = {row["memory"].id: row["reasons"] for row in service.review(session)}
+    assert "progress_log" in flagged[log.id]
+    assert "oversized" in flagged[big.id]
+    assert fact.id not in flagged and mine.id not in flagged and pinned.id not in flagged
+    # A month on, an unused fact is stale and was never recalled.
+    later = service.review(session, now=fact.created_at + 40 * 86400)
+    assert {"stale", "never_used"} <= set(next(r["reasons"] for r in later if r["memory"].id == fact.id))
+
+    shown = dispatch(session, "/memory review", allow_prompt=False)
+    assert shown.ok and shown.data["counts"]["progress_log"] == 1
+    archived = dispatch(session, "/memory review archive progress_log", allow_prompt=False)
+    assert archived.ok
+    assert service.ledger.get(log.id).lifecycle == "archived"
+    assert service.ledger.get(big.id).lifecycle == "active"
+    dispatch(session, f"/memory review archive {big.id[:10]}", allow_prompt=False)
+    assert service.ledger.get(big.id).lifecycle == "archived"
+    assert service.ledger.get(fact.id).lifecycle == "active"
+    assert not dispatch(session, "/memory review archive nonsense", allow_prompt=False).ok

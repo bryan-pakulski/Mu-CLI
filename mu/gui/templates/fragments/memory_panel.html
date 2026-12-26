@@ -67,7 +67,54 @@
             <button type="button" class="w-btn" data-variant="ghost" data-size="sm"
                     @click="$store.memory.loadRecall()"
                     title="Explain the last model recall">Why last recall</button>
+            <button type="button" class="w-btn" data-variant="ghost" data-size="sm"
+                    @click="$store.memory.toggleReview()"
+                    :aria-expanded="$store.memory.review.open ? 'true' : 'false'"
+                    title="Find stale, oversized and duplicate model memories">Review</button>
         </div>
+
+        <section class="memory-review" x-show="$store.memory.review.open" aria-label="Memory review">
+            <div class="memory-review-head">
+                <p class="memory-review-sentence muted"
+                   x-text="$store.memory.review.loading ? 'Checking memories…'
+                        : ($store.memory.review.items.length
+                            ? $store.memory.review.items.length + ' model memories look like clutter. Archiving can be undone.'
+                            : 'Nothing to tidy. Pinned and person-written memories are never flagged.')"></p>
+                <div class="memory-review-actions" x-show="$store.memory.review.items.length">
+                    <template x-for="reason in $store.memory.reviewReasons()" :key="reason">
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm"
+                                @click="$store.memory.archiveReviewed(reason)"
+                                x-text="'Archive ' + reason.replace('_', ' ') + ' (' + $store.memory.review.counts[reason] + ')'"></button>
+                    </template>
+                    <button type="button" class="w-btn" data-variant="ghost" data-tone="danger" data-size="sm"
+                            @click="$store.memory.archiveReviewed('all')">Archive all</button>
+                </div>
+            </div>
+            <div class="memory-layer-error w-banner" data-tone="danger" role="alert"
+                 x-show="$store.memory.review.error">
+                <span class="w-banner__glyph" aria-hidden="true">✗</span>
+                <p class="w-banner__msg" x-text="$store.memory.review.error"></p>
+            </div>
+            <template x-for="row in $store.memory.review.items" :key="row.memory.id">
+                <div class="memory-review-row">
+                    <div class="memory-review-main">
+                        <div class="memory-ledger-meta">
+                            <span class="w-chip" data-variant="meta" x-text="row.memory.kind"></span>
+                            <template x-for="reason in row.reasons" :key="reason">
+                                <span class="w-chip" data-tone="attention" x-text="reason.replace('_', ' ')"></span>
+                            </template>
+                        </div>
+                        <div class="memory-review-statement" x-text="row.memory.statement"></div>
+                    </div>
+                    <div class="memory-ledger-actions">
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm"
+                                @click="$store.memory.editMemory(row.memory).then(() => $store.memory.loadReview())">Edit</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm"
+                                @click="$store.memory.archiveReviewed([row.memory.id])">Archive</button>
+                    </div>
+                </div>
+            </template>
+        </section>
 
         <div class="memory-ledger-status ui-loading-region" role="status"
              x-show="$store.memory.durable.loading">Loading memory ledger…</div>

@@ -88,7 +88,23 @@ _NARRATION_RE = re.compile(
 _FAILURE_DUMP_RE = re.compile(
     r"(?i)^\s*(?:specialist \S+ \(sa-[0-9a-f]+\):|sub-agent failed|error:|traceback)"
 )
+# Progress logs ("round-16 SHIPPED (2026-08-28, commit 7b19fad) ... NEXT: ...") describe where a
+# piece of work stood, not what stays true. They belong to the session (checkpoint, todos), so
+# the ledger refuses them from the model.
+_PROGRESS_LOG_RE = re.compile(
+    r"\bNEXT:|\b(?:COMPLETE|SHIPPED|LANDED|MERGED|IN PROGRESS)\b"
+    r"|(?i:^\s*(?:increment|round|phase|iteration)[- ]?\d+)"
+    r"|(?i:\bround-\d+\b)"
+    r"|(?i:\(\d{4}-\d{2}-\d{2},\s*(?:commit|head)\b)"
+)
 DEFAULT_MODEL_MEMORY_MAX_CHARS = 600
+# Recall ranking. A statement with up to this many distinct terms gets its full lexical match;
+# longer ones are scaled by sqrt(reference / terms).
+_LEXICAL_REFERENCE_TERMS = 40
+# How fast a memory's freshness halves, by kind: state-of-the-world facts age quickly, rules
+# and preferences slowly.
+_FRESHNESS_HALF_LIFE_DAYS = {"observation": 30.0, "finding": 60.0, "handoff": 7.0}
+_DEFAULT_HALF_LIFE_DAYS = 365.0
 # Term overlap (Jaccard) at which a new model memory restates an existing one of the same kind and
 # scope: the newer wording replaces the older in place (one record, a new revision) instead of
 # piling up near-copies.
@@ -96,6 +112,9 @@ MERGE_SIMILARITY = 0.6
 # Expiry by kind (see DurableMemoryService.expire).
 DEFAULT_HANDOFF_DAYS = 7
 DEFAULT_OBSERVATION_DAYS = 30
+# Memory review (DurableMemoryService.review).
+REVIEW_STALE_DAYS = 30
+REVIEW_REASONS = ("progress_log", "oversized", "stale", "never_used", "duplicate")
 
 
 def _normalise(value: str) -> str:
@@ -260,6 +279,11 @@ class DurableMemoryService:
             if _NARRATION_RE.search(statement) or _FAILURE_DUMP_RE.search(statement):
                 raise MemoryRejectedError(
                     "memory reads as narration or a failure report: save the durable fact itself"
+                )
+            if _PROGRESS_LOG_RE.search(statement):
+                raise MemoryRejectedError(
+                    "memory reads as a progress log: keep progress in the checkpoint or todos and "
+                    "save only the lasting fact"
                 )
         _redacted, redaction_count = redact_secrets(statement)
         if redaction_count or _CREDENTIAL_ASSIGNMENT_RE.search(statement):
@@ -536,6 +560,95 @@ class DurableMemoryService:
             "oversized": bool(limit) and len(item.statement) > limit,
         }
 
+    def review(
+        self, session: Any, *, stale_days: float = REVIEW_STALE_DAYS, now: float | None = None
+    ) -> List[Dict[str, Any]]:
+        """Active model memories in the session's scopes that look like clutter, oldest first.
+
+        Each row is ``{"memory": MemoryItem, "reasons": [...]}`` with reasons from
+        :data:`REVIEW_REASONS`: a progress log, longer than a model memory may be, unused for
+        ``stale_days``, never recalled after a week, or a near-copy of a newer memory of the
+        same kind and scope. Pinned memories and anything a person wrote are left out.
+        """
+        variables = getattr(session, "variables", {}) or {}
+        now = time.time() if now is None else float(now)
+        day = 86400.0
+        limit = int(variables.get("durable_memory_max_chars", DEFAULT_MODEL_MEMORY_MAX_CHARS) or 0)
+        scopes = [(row["type"], row["key"]) for row in self.resolve_context(session).eligible()]
+        items: List[MemoryItem] = []
+        offset = 0
+        while True:
+            page = self.ledger.list(scopes=scopes, lifecycle="active", limit=500, offset=offset)
+            if not page:
+                break
+            offset += len(page)
+            items += [i for i in page if not i.pinned and i.trust_origin == "model"]
+        terms = {item.id: self._terms(item.statement) for item in items}
+        newest_first = sorted(items, key=lambda i: i.updated_at, reverse=True)
+        rows = []
+        for item in items:
+            reasons = []
+            if _PROGRESS_LOG_RE.search(item.statement):
+                reasons.append("progress_log")
+            if limit and len(item.statement) > limit:
+                reasons.append("oversized")
+            last_used = max(item.updated_at, item.last_recalled_at or 0.0)
+            if stale_days > 0 and now - last_used > stale_days * day:
+                reasons.append("stale")
+            if not item.recall_count and now - item.created_at > 7 * day:
+                reasons.append("never_used")
+            mine = terms[item.id]
+            for other in newest_first:
+                if other.updated_at <= item.updated_at:
+                    break
+                if (other.kind, other.scope_type, other.scope_key) != (
+                    item.kind, item.scope_type, item.scope_key
+                ):
+                    continue
+                theirs = terms[other.id]
+                if mine and theirs and len(mine & theirs) / len(mine | theirs) >= MERGE_SIMILARITY:
+                    reasons.append("duplicate")
+                    break
+            if reasons:
+                rows.append({"memory": item, "reasons": reasons})
+        rows.sort(key=lambda r: max(r["memory"].updated_at, r["memory"].last_recalled_at or 0.0))
+        return rows
+
+    def archive_reviewed(
+        self,
+        session: Any,
+        *,
+        reason: str = "all",
+        ids: Sequence[str] = (),
+        actor: str = "user",
+    ) -> List[MemoryItem]:
+        """Archive what :meth:`review` flags: every row (``reason="all"``), the rows carrying one
+        reason, or only the given ``ids`` among the flagged rows. Archived memories can be
+        restored; a memory that changed since review is skipped."""
+        if reason != "all" and reason not in REVIEW_REASONS:
+            raise ValueError(f"unknown review reason {reason!r}; use all or one of {', '.join(REVIEW_REASONS)}")
+        wanted = {str(i).casefold() for i in ids if str(i).strip()}
+        archived: List[MemoryItem] = []
+        for row in self.review(session):
+            item = row["memory"]
+            if reason != "all" and reason not in row["reasons"]:
+                continue
+            if wanted and not any(item.id.casefold().startswith(w) for w in wanted):
+                continue
+            try:
+                archived.append(
+                    self.ledger.action(
+                        item.id,
+                        "archive",
+                        actor=actor,
+                        reason="review: " + ", ".join(row["reasons"]),
+                        expected_version=item.version,
+                    )
+                )
+            except (MemoryConflictError, KeyError, ValueError):
+                continue
+        return archived
+
     def core_for_scope(self, scope_type: str, scope_key: str) -> List[MemoryItem]:
         """The project's core: its active pinned memories, recalled every turn."""
         return [
@@ -623,21 +736,25 @@ class DurableMemoryService:
         for item, fts_score in raw_candidates:
             item_terms = self._terms(item.statement + " " + " ".join(item.tags))
             overlap = len(query_terms & item_terms)
-            lexical = overlap / max(1, min(len(query_terms), 8))
+            # Long statements share terms with almost any query; scale their match down so a
+            # 1,000-character log cannot outrank a focused fact on volume alone.
+            density = min(1.0, math.sqrt(_LEXICAL_REFERENCE_TERMS / max(1, len(item_terms))))
+            lexical = overlap / max(1, min(len(query_terms), 8)) * density
             phrase = (
                 1.0 if query and query.casefold() in item.statement.casefold() else 0.0
             )
             scope_score = scope_weights.get(item.scope_type, 0.5)
             evidence = verification_weights.get(item.verification, 0.6)
             age_days = max(0.0, (now - item.updated_at) / 86400.0)
-            freshness = math.pow(0.5, age_days / 180.0)
+            half_life = _FRESHNESS_HALF_LIFE_DAYS.get(item.kind, _DEFAULT_HALF_LIFE_DAYS)
+            freshness = math.pow(0.5, age_days / half_life)
             score = (
                 0.34 * lexical
                 + 0.08 * phrase
-                + 0.12 * min(1.0, max(0.0, fts_score))
-                + 0.18 * scope_score
-                + 0.12 * evidence
-                + 0.06 * freshness
+                + 0.10 * min(1.0, max(0.0, fts_score))
+                + 0.14 * scope_score
+                + 0.10 * evidence
+                + 0.14 * freshness
                 + (0.24 if item.pinned else 0.0)
             )
             token_cost = max(1, math.ceil((len(item.statement) + 80) / 4))

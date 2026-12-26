@@ -3410,6 +3410,42 @@
 .memory-ledger-foot { display: flex; flex-wrap: wrap; gap: var(--wash-space-2); color: var(--wash-ink-3); }
 .memory-ledger-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 2px; max-width: 160px; }
 .memory-ledger-status.w-banner { margin: 0; }
+.memory-review {
+    display: grid;
+    gap: var(--wash-space-2);
+    margin: var(--wash-space-2) 0;
+}
+.memory-review-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wash-space-2);
+}
+.memory-review-sentence { margin: 0; }
+.memory-review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--wash-space-1);
+}
+.memory-review-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--wash-space-2);
+    padding: var(--wash-space-2) 0;
+    border-top: 1px solid var(--wash-hairline);
+}
+.memory-review-main { min-width: 0; }
+.memory-review-statement {
+    margin: var(--wash-space-1) 0 0;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
 .memory-detail {
     margin-top: var(--wash-space-2);
     padding: var(--wash-space-3) var(--wash-space-4);

@@ -10,7 +10,7 @@ one-line summary.
 | `/quit`, `/q` | Exit the REPL. |
 | `/clear` | Clear the terminal screen. Does not touch history. |
 | `/history` | Print the conversation history. |
-| `/history clear` | Wipe the conversation history. |
+| `/history clear` | Start the conversation over: wipes history, summary, checkpoint, working memory, todos and the pinned goal. Settings and durable memories stay. |
 | `/session` or `/session list` | List saved sessions in `~/.mucli/sessions/`. |
 | `/session load <name>` | Load a saved session. |
 | `/session new [name]` | Start a new session (interactive provider pick if a UI is attached). |
@@ -111,6 +111,8 @@ See [skills.md](skills.md).
 | `/memory why [last\|receipt-id]` | Explain which memories were injected or skipped and why. |
 | `/memory edit <uuid> <statement>` | Create a new immutable revision. |
 | `/memory pin\|unpin\|archive\|restore\|forget <uuid>` | Curate lifecycle. Forget purges content and derived indexes, leaving a content-free tombstone. |
+| `/memory review [reason]` | List the model's memories that look like clutter (progress_log, oversized, stale, never_used, duplicate), oldest first. Pinned and person-written memories are never flagged. |
+| `/memory review archive <all\|reason\|id...>` | Archive what review flagged: everything, one reason, or chosen ids. Restore with `/memory restore`. |
 | `/memory timeline\|graph <uuid>` | Inspect audit history or one-hop relationships. |
 | `/memory policy` | Show automatic capture, recall budget, receipt and scope policy. |
 | `/memory list <target>` | Inspect a store or a layer. Targets: `all`, `task`, `scratchpad`, `L0`, `L1`, `L1B`, `L2`, `L3`, `L5` (L4/L4B have no inspectable slab). Tab-completes. |

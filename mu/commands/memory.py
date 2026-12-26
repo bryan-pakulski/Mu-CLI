@@ -4,9 +4,10 @@ import json
 import os
 import shlex
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from utils.helpers import safe_markup
+from mu.ui.markup import esc
 
 from . import CommandResult, command
 
@@ -508,6 +509,81 @@ def _durable_action(
     return CommandResult(ok=True, message=message, data={"memory": item.to_dict()})
 
 
+# ------------------------------------------------------------- /memory review
+
+_REVIEW_USAGE = (
+    "Usage: /memory review [reason] | /memory review archive <all|reason|id...>  "
+    "(reasons: progress_log, oversized, stale, never_used, duplicate)"
+)
+
+
+def _review(session: Any, parts: List[str], allow_prompt: bool) -> CommandResult:
+    from mu.memory.service import REVIEW_REASONS
+
+    service = _durable_service(session)
+    if parts and parts[0].lower() == "archive":
+        targets = parts[1:]
+        if not targets:
+            return CommandResult(ok=False, message=_REVIEW_USAGE)
+        first = targets[0].lower()
+        try:
+            if len(targets) == 1 and (first == "all" or first in REVIEW_REASONS):
+                archived = service.archive_reviewed(session, reason=first)
+            else:
+                archived = service.archive_reviewed(session, ids=targets)
+                if not archived:
+                    return CommandResult(
+                        ok=False,
+                        message=f"No flagged memory matches {' '.join(targets)}. {_REVIEW_USAGE}",
+                    )
+        except Exception as exc:
+            return CommandResult(ok=False, message=f"Review archive failed: {exc}")
+        message = f"Archived {len(archived)} memories. Restore any with /memory restore <id>."
+        if allow_prompt and _console(session) is not None:
+            _console(session).print(f"[wash.ok]{safe_markup(message)}[/wash.ok]")
+        return CommandResult(
+            ok=True, message=message, data={"archived": [i.id for i in archived]}
+        )
+    reason = parts[0].lower() if parts else ""
+    if reason and reason not in REVIEW_REASONS:
+        return CommandResult(ok=False, message=_REVIEW_USAGE)
+    try:
+        rows = service.review(session)
+    except Exception as exc:
+        return CommandResult(ok=False, message=f"Memory review failed: {exc}")
+    if reason:
+        rows = [r for r in rows if reason in r["reasons"]]
+    counts = {r: sum(r in row["reasons"] for row in rows) for r in REVIEW_REASONS}
+    summary = ", ".join(f"{n} {r}" for r, n in counts.items() if n) or "nothing flagged"
+    message = f"{len(rows)} memories to review: {summary}"
+    console = _console(session) if allow_prompt else None
+    if console is not None:
+        if rows:
+            _print_durable_table(
+                console, [r["memory"] for r in rows[:50]], title="Memories to review (oldest first)"
+            )
+            for row in rows[:50]:
+                console.print(
+                    f"  [wash.muted]{safe_markup(row['memory'].id[:8])}[/wash.muted] "
+                    f"{safe_markup(', '.join(row['reasons']))}"
+                )
+            if len(rows) > 50:
+                console.print(f"[wash.muted]… {esc(len(rows) - 50)} more[/wash.muted]")
+        console.print(safe_markup(message))
+        if rows:
+            console.print("[wash.muted]Archive with /memory review archive <all|reason|id...>[/wash.muted]")
+    return CommandResult(
+        ok=True,
+        message=message,
+        data={
+            "counts": counts,
+            "items": [
+                {"memory": r["memory"].to_dict(), "reasons": r["reasons"]} for r in rows
+            ],
+        },
+    )
+
+
 # --------------------------------------------------------------- /memory list
 
 # Canonical list targets — used by both the command and the autocomplete.
@@ -957,7 +1033,7 @@ def _clear_saved_memory(session: Any, allow_prompt: bool) -> CommandResult:
     "/memory",
     help=(
         "Memory Center: /memory list durable, search, show, why, timeline, "
-        "graph, pin, archive, restore or forget. Existing task/scratchpad/"
+        "graph, pin, archive, restore, forget or review. Existing task/scratchpad/"
         "context-layer and snapshot commands remain available."
     ),
 )
@@ -1050,6 +1126,8 @@ def memory_cmd(session: Any, args: str, *, allow_prompt: bool = True) -> Command
         )
     if sub in {"pin", "unpin", "archive", "restore", "forget"}:
         return _durable_action(session, sub, rest, allow_prompt)
+    if sub == "review":
+        return _review(session, rest_parts, allow_prompt)
     if sub == "policy":
         data = {
             key: session.variables.get(key)
@@ -1080,6 +1158,6 @@ def memory_cmd(session: Any, args: str, *, allow_prompt: bool = True) -> Command
         message=(
             f"Unknown subcommand {sub!r}. Usage: /memory "
             "[status|list durable|search|show|why|timeline|graph|edit|pin|"
-            "archive|restore|forget|policy|clear|save|load]"
+            "archive|restore|forget|review|policy|clear|save|load]"
         )
     )

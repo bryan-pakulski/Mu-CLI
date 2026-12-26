@@ -4830,6 +4830,13 @@ ${problem.text}`, "error", 16000);
             detail: null,
             recall: null,
         },
+        review: {
+            open: false,
+            items: [],
+            counts: {},
+            loading: false,
+            error: "",
+        },
 
         _sessionParam() {
             const chat = Alpine.store("chat");
@@ -4970,6 +4977,53 @@ ${problem.text}`, "error", 16000);
                 this.durable.recall = d.receipt;
             } catch (e) {
                 this.durable.error = String(e || "recall receipt unavailable");
+            }
+        },
+
+        reviewReasons() {
+            return Object.keys(this.review.counts || {}).sort();
+        },
+
+        async loadReview() {
+            this.review.loading = true;
+            this.review.error = "";
+            try {
+                const session = this._sessionParam();
+                const r = await fetch("/api/v1/memory-review" + (session ? "?" + session : ""));
+                const d = await r.json();
+                if (!r.ok) throw new Error(d.detail || "memory review failed (" + r.status + ")");
+                this.review.items = d.items || [];
+                this.review.counts = d.counts || {};
+            } catch (e) {
+                this.review.error = String(e || "memory review failed");
+            } finally {
+                this.review.loading = false;
+            }
+        },
+
+        async toggleReview() {
+            this.review.open = !this.review.open;
+            if (this.review.open) await this.loadReview();
+        },
+
+        async archiveReviewed(target) {
+            const body = Array.isArray(target) ? { ids: target } : { reason: target || "all" };
+            this.review.error = "";
+            try {
+                const session = this._sessionParam();
+                const r = await fetch(
+                    "/api/v1/memory-review/archive" + (session ? "?" + session : ""),
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(body),
+                    }
+                );
+                const d = await r.json();
+                if (!r.ok) throw new Error(d.detail || "review archive failed (" + r.status + ")");
+                await Promise.all([this.loadReview(), this.loadDurable()]);
+            } catch (e) {
+                this.review.error = String(e || "review archive failed");
             }
         },
 

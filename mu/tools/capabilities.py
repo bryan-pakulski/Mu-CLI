@@ -115,7 +115,8 @@ CHAT_SCRATCH_FILE_TOOLS = frozenset(
     {"read_file", "get_chunk", "write_file", "search_and_replace_file", "list_dir", "search_for_string"}
 )
 CHAT_SCRATCH_SHELL_TOOLS = frozenset(
-    {"bash", "bash_background", "bash_status", "bash_logs", "bash_kill", "bash_list"}
+    {"bash", "bash_background", "bash_status", "bash_logs", "bash_kill", "bash_list",
+     "display_start", "display_input", "display_snapshot", "display_record", "display_stop"}
 )
 
 
@@ -127,7 +128,7 @@ def allowed_tools(session_type: str) -> frozenset[str] | None:
         from mu.sandbox import scratch
 
         if scratch.file_tools_available():
-            allowed = allowed | CHAT_SCRATCH_FILE_TOOLS | {"request_access"}
+            allowed = allowed | CHAT_SCRATCH_FILE_TOOLS | {"request_access", "window_snapshot", "window_record"}
         if scratch.shell_available():
             allowed = allowed | CHAT_SCRATCH_SHELL_TOOLS
     return allowed

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
 from mu.artifact import ArtifactRegistry
+from mu.artifact.history import is_inline_media
 from utils.config import HISTORY_DIR
 
 router = APIRouter()
@@ -86,6 +87,14 @@ async def view_artifact(name: str, artifact_id: str):
     path = registry.resolve_path(artifact_id)
     if descriptor is None or path is None:
         raise HTTPException(status_code=404, detail="artifact not found")
+    if is_inline_media(descriptor):
+        # FileResponse answers Range requests, which video seeking needs.
+        return FileResponse(path, media_type=descriptor["mime_type"], headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "X-Content-Type-Options": "nosniff",
+        })
     if descriptor.get("kind") != "visualization":
         raise HTTPException(status_code=415, detail="artifact is not a visualization")
     mime_type = str(descriptor.get("mime_type") or "").split(";", 1)[0].lower()

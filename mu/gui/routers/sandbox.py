@@ -168,6 +168,94 @@ def publish_grants(bus) -> None:
     )
 
 
+# ---------------------------------------------------------------- window shares
+# The operator's tab that holds a shared window (mu/sandbox/window_share.py). It proves
+# itself with the secret from ``start``; captures arrive as the raw request body.
+
+SHARE_SECRET_HEADER = "x-mu-share-secret"
+_SHARE_STATUS = {"no_grant": 409, "already_shared": 409, "not_sharing": 409, "unknown_command": 404,
+                 "whole_screen": 422, "bad_type": 415, "bad_size": 413}
+
+
+def _share_call(call):
+    from fastapi import HTTPException
+
+    from mu.sandbox import window_share
+
+    try:
+        return call()
+    except window_share.ShareError as exc:
+        raise HTTPException(status_code=_SHARE_STATUS.get(exc.code, 422), detail=str(exc)) from exc
+
+
+def _share_secret(request: Request) -> str:
+    return request.headers.get(SHARE_SECRET_HEADER, "")
+
+
+@router.post("/api/sandbox/windows/{grant_id}/start")
+async def window_share_start(grant_id: str, request: Request):
+    from mu.sandbox import window_share
+
+    csrf.check_request(request)
+    body = await request.json() if await request.body() else {}
+    surface = str(body.get("surface") or "")[:20]
+    return {"secret": _share_call(lambda: window_share.BROKER.start(grant_id, surface=surface))}
+
+
+@router.post("/api/sandbox/windows/{grant_id}/heartbeat")
+async def window_share_heartbeat(grant_id: str, request: Request):
+    from mu.sandbox import window_share
+
+    csrf.check_request(request)
+    _share_call(lambda: window_share.BROKER.heartbeat(grant_id, _share_secret(request)))
+    return {"ok": True}
+
+
+@router.post("/api/sandbox/windows/{grant_id}/stop")
+async def window_share_stop(grant_id: str, request: Request):
+    from mu.sandbox import window_share
+
+    csrf.check_request(request)
+    _share_call(lambda: window_share.BROKER.stop(grant_id, _share_secret(request)))
+    return {"ok": True}
+
+
+@router.post("/api/sandbox/windows/{grant_id}/results/{command_id}")
+async def window_share_result(grant_id: str, command_id: str, request: Request, meta: str = "", error: str = ""):
+    import json
+
+    from fastapi import HTTPException
+
+    from mu.sandbox import window_share
+
+    csrf.check_request(request)
+    secret = _share_secret(request)
+    # Check the tab holds the share before reading what may be a large body.
+    _share_call(lambda: window_share.BROKER.heartbeat(grant_id, secret))
+    try:
+        details = json.loads(meta) if meta else {}
+    except ValueError:
+        details = None
+    if not isinstance(details, dict):
+        raise HTTPException(status_code=422, detail="meta must be a JSON object")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > window_share.MAX_VIDEO_BYTES:
+            raise HTTPException(status_code=413, detail="the capture is too large")
+    _share_call(lambda: window_share.BROKER.resolve(
+        grant_id, secret, command_id, data=bytes(data),
+        mime_type=request.headers.get("content-type", ""), meta=details, error=error))
+    return {"ok": True}
+
+
+def publish_windows(bus) -> None:
+    """Push share changes and capture commands to the tabs as ``window_share``."""
+    from mu.sandbox import window_share
+
+    window_share.BROKER.subscribe(lambda event: bus.publish_threadsafe({**event, "kind": "window_share"}))
+
+
 # ---------------------------------------------------------------- per-session access
 # What one session can reach, plus its operator-only settings (mu/sandbox/session_access.py).
 

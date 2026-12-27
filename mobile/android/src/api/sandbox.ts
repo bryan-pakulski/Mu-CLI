@@ -53,7 +53,7 @@ export type GrantStatus = 'pending' | 'active' | 'denied' | 'expired' | 'revoked
 export interface SandboxGrant {
   id: string;
   scope: string;
-  kind: 'path' | 'ssh' | 'port' | 'host' | 'docker';
+  kind: 'path' | 'ssh' | 'port' | 'host' | 'docker' | 'window';
   target: string;
   mode: 'ro' | 'rw';
   seconds: number;
@@ -73,6 +73,7 @@ export interface GrantDecision {
 export function describeGrant(g: SandboxGrant): string {
   if (g.kind === 'ssh') return 'SSH agent, config read-only';
   if (g.kind === 'docker') return 'Docker engine';
+  if (g.kind === 'window') return `Window: ${g.target}`;
   if (g.kind === 'host') return g.target;
   if (g.kind === 'port') return `Port ${g.target}`;
   return `${g.target} · ${g.mode === 'rw' ? 'read-write' : 'read-only'}`;
@@ -131,6 +132,7 @@ export interface SessionAccessSettings {
   network: boolean;
   ssh: boolean;
   docker: boolean;
+  window: boolean;
   env: string[];
   ro_paths: string[];
   grant_minutes: number | null;

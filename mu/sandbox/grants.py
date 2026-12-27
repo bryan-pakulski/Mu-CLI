@@ -18,6 +18,9 @@ Kinds:
 * ``host``  one ``host:port`` on the local network (a git server, a NAS), relayed into the
   sandbox under its own name (``mu/sandbox/host_relay.py``). The rest of the LAN stays
   blocked. Names that resolve to this computer are refused; use a port grant.
+* ``window`` one window the operator picks in their browser, to look at and record. The
+  target is the agent's description of the window it wants; it never sees a window list.
+  Approval alone shares nothing: the operator still picks and confirms the window.
 
 Grants live only in this process: a restart drops them all. The audit trail (request,
 approve, deny, expire, revoke) is appended to ``<Mu home>/sandbox/grants_audit.jsonl``.
@@ -35,11 +38,12 @@ from typing import Callable, Dict, List, Optional
 
 from mu.sandbox.optins import OptInError, WorkspaceOptIns, control_dir, validate as validate_optins
 
-KINDS = ("path", "ssh", "port", "host", "docker")
+KINDS = ("path", "ssh", "port", "host", "docker", "window")
 MODES = ("ro", "rw")
 DEFAULT_SECONDS = 15 * 60
 MAX_SECONDS = 8 * 60 * 60
 MIN_SECONDS = 60
+MAX_WINDOW_CHARS = 120
 SSH_FILES = ("config", "known_hosts")
 
 PENDING, ACTIVE, DENIED, EXPIRED, REVOKED = "pending", "active", "denied", "expired", "revoked"
@@ -100,6 +104,11 @@ def _validate_target(kind: str, target: str) -> str:
         return "agent"
     if kind == "docker":
         return "engine"
+    if kind == "window":
+        wanted = " ".join("".join(c if c.isprintable() else " " for c in target).split())
+        if not wanted:
+            raise GrantError("say which window you need, e.g. 'the game window'")
+        return wanted[:MAX_WINDOW_CHARS]
     if kind == "port":
         try:
             port = int(str(target).strip())

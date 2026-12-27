@@ -244,6 +244,7 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
     app.include_router(session_groups_router.router, tags=["session-groups"])
     sandbox_router.publish_changes(bus)
     sandbox_router.publish_grants(bus)
+    sandbox_router.publish_windows(bus)
     app.include_router(mode_state_router.router, prefix="/api/mode-state", tags=["mode-state"])
     app.include_router(memory_router.router, prefix="/api/memory", tags=["memory"])
     app.include_router(memories_router.router, prefix="/api/v1", tags=["memory-ledger"])

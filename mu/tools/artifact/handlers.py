@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 from typing import Any
 
 from mu.artifact import ArtifactError
+from mu.artifact.history import INLINE_MEDIA_TYPES, timeline_anchor
 from mu.security.secret_paths import is_denied_path
 from mu.tools import tool
 from mu.tools.capabilities import normalize_session_type
@@ -59,76 +61,12 @@ def _registry(context):
     return registry
 
 
-def _visualization_timeline_anchor(
-    context, args: dict[str, Any]
-) -> tuple[str, int, int]:
-    """Locate this publish call in durable history without trusting indexes alone.
-
-    The stable user-turn id survives session reload and completed-turn
-    compaction. Numeric indexes are stored only to retain the exact live tool
-    boundary while that boundary still exists; replay validates them against
-    the stable turn before using them.
-    """
-    session = getattr(context, "session", None)
-    manager = getattr(session, "session_manager", None)
-    history = list(getattr(manager, "history", []) or [])
-    if not history:
-        return "", -1, -1
-
-    try:
-        turn_index = int(getattr(manager, "_active_turn_start_index", -1))
-    except (TypeError, ValueError):
-        turn_index = -1
-    if not (0 <= turn_index < len(history)):
-        turn_index = -1
-    if turn_index < 0 or history[turn_index].get("role") != "user":
-        turn_index = next(
-            (
-                index
-                for index in range(len(history) - 1, -1, -1)
-                if history[index].get("role") == "user"
-                and history[index].get("timeline_id")
-            ),
-            -1,
-        )
-    turn_id = (
-        str(history[turn_index].get("timeline_id") or "")
-        if turn_index >= 0
-        else ""
-    )
-    if not turn_id:
-        return "", -1, -1
-
-    wanted_name = str(args.get("name") or "")
-    history_index = -1
-    part_index = -1
-    for candidate_index in range(len(history) - 1, turn_index, -1):
-        parts = history[candidate_index].get("parts", []) or []
-        for candidate_part_index in range(len(parts) - 1, -1, -1):
-            part = parts[candidate_part_index]
-            if part.get("type") != "tool_call":
-                continue
-            if str(part.get("tool_name") or "") != "publish_visualization":
-                continue
-            tool_args = (
-                part.get("tool_args")
-                if isinstance(part.get("tool_args"), dict)
-                else {}
-            )
-            if wanted_name and str(tool_args.get("name") or "") != wanted_name:
-                continue
-            history_index = candidate_index
-            part_index = candidate_part_index
-            break
-        if history_index >= 0:
-            break
-    return turn_id, history_index, part_index
-
-
 @tool(
     name="upload_artifact",
     description=(
         "Publish a file or inline text as a downloadable session artifact. "
+        "PNG and JPEG images and MP4 and WebM video also show directly in the chat, "
+        "so use it to show the user visual results. "
         "Provide exactly one of file_path or content. Container sessions use "
         "this for deliverables that must be returned to the user."
     ),
@@ -141,7 +79,7 @@ def _visualization_timeline_anchor(
                 "type": "string",
                 "description": "Existing file path in the current runtime.",
             },
-            "mime_type": {"type": "string", "default": "application/octet-stream"},
+            "mime_type": {"type": "string", "description": "Default: worked out from the file name."},
         },
         "required": ["name"],
     },
@@ -163,9 +101,18 @@ def upload_artifact_tool(args: dict[str, Any], context) -> str:
         )
         source_path = _validated_source_path(args, context)
         content = args.get("content") if "content" in args else None
-        mime_type = str(args.get("mime_type") or "application/octet-stream")
         name = str(args.get("name") or "")
+        mime_type = str(
+            args.get("mime_type")
+            or mimetypes.guess_type(name)[0]
+            or mimetypes.guess_type(source_path or "")[0]
+            or "application/octet-stream"
+        ).split(";", 1)[0].strip().lower()
+        display = "inline" if source_path and mime_type in INLINE_MEDIA_TYPES else "download"
         ui = getattr(context, "ui", None) or getattr(session, "ui", None)
+        turn_id, history_index, part_index = (
+            timeline_anchor(context, args) if display == "inline" else ("", -1, -1)
+        )
 
         # In a container worker the host owns the authoritative artifact
         # registry. Publishing over the authenticated control plane avoids
@@ -182,6 +129,10 @@ def upload_artifact_tool(args: dict[str, Any], context) -> str:
                 source_path=source_path,
                 content=content,
                 mime_type=mime_type,
+                display=display,
+                timeline_turn_id=turn_id,
+                timeline_history_index=history_index,
+                timeline_part_index=part_index,
             )
         else:
             descriptor = _registry(context).add(
@@ -189,6 +140,10 @@ def upload_artifact_tool(args: dict[str, Any], context) -> str:
                 source_path=source_path,
                 content=content,
                 mime_type=mime_type,
+                display=display,
+                timeline_turn_id=turn_id,
+                timeline_history_index=history_index,
+                timeline_part_index=part_index,
             )
 
         # Host-side container publishing already emits artifact_created after
@@ -279,7 +234,7 @@ def publish_visualization_tool(args: dict[str, Any], context) -> str:
         title = str(args.get("title") or name)
         height = max(180, min(1200, int(args.get("height") or 480)))
         timeline_turn_id, timeline_history_index, timeline_part_index = (
-            _visualization_timeline_anchor(context, args)
+            timeline_anchor(context, args)
         )
         host_published = (
             ui is not None

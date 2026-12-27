@@ -14,6 +14,16 @@ export interface ArtifactDescriptor {
   view_url?: string;
 }
 
+const INLINE_MEDIA: Record<string, 'image' | 'video'> = {
+  'image/png': 'image', 'image/jpeg': 'image', 'video/mp4': 'video', 'video/webm': 'video',
+};
+
+/** Screenshots and recordings the chat shows in place; null for every other file. */
+export function inlineMediaKind(artifact: ArtifactDescriptor): 'image' | 'video' | null {
+  if (artifact.kind !== 'file' || artifact.display !== 'inline') return null;
+  return INLINE_MEDIA[String(artifact.mime_type || '').split(';')[0].trim().toLowerCase()] ?? null;
+}
+
 export const artifactsApi = {
   list: (sessionName: string) =>
     api.get<{ artifacts: ArtifactDescriptor[] }>(

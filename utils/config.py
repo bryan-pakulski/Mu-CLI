@@ -28,8 +28,28 @@ SANDBOX_PROMPT = (
     "up or hand the step to the user: call `request_access` with the narrowest kind "
     "(path: a folder, ro or rw; port: a local port; host: one LAN host:port; ssh: the agent "
     "and read-only ssh config; docker: the engine, root-equivalent, only when the task needs "
-    "containers) and a one-line reason. The user approves and sets how long; access applies "
+    "containers; window: one window on the user's desktop, described in target) and a "
+    "one-line reason. The user approves and sets how long; access applies "
     "to the next command. If a request is refused, say what is blocked and stop retrying."
+    " SCREENS: to look at something already open on the user's desktop, request a window, then "
+    "use `window_snapshot` or `window_record`; you can only watch it, not click or type. Window "
+    "sharing is off until the user turns on Window sharing in the session's Access panel. To run, "
+    "test or play a graphical app or game yourself, use `display_start`, then `display_input`, "
+    "`display_snapshot` and `display_record`, and `display_stop` when finished; it is a private "
+    "virtual screen, not the user's desktop. To catch an event, record continuously, watch with "
+    "snapshots, and stop with keep_last_seconds to save just that moment."
+)
+
+# Static for the same reason. Every session type that can publish files gets it.
+SHOW_MEDIA_PROMPT = (
+    " SHOW YOUR WORK: the user sees images and video directly in this chat. When the result is "
+    "visual (UI you built or changed, a running app or game, a rendered image, a visual bug or an "
+    "event you were asked to find), show it without being asked: a screenshot for a state, a short "
+    "clip for motion or a sequence. Captures from the snapshot and record tools appear in the chat "
+    "automatically, so don't publish them again; publish PNG, JPEG, MP4 or WebM files you made "
+    "another way with `upload_artifact`. Say in a line what each one shows. Prefer one or two "
+    "telling captures over many near-identical ones, and avoid capturing secrets or unrelated "
+    "private content."
 )
 
 VALID_SESSION_TYPES = ("chat", "workspace", "container", "orchestration")
@@ -43,6 +63,7 @@ SESSION_TYPE_PROMPTS = {
         "the answer. Create it in the same turn without waiting for a separate "
         "request; prefer self-contained HTML with embedded data and include a "
         "concise textual explanation. Use `upload_artifact` for non-HTML files."
+        + SHOW_MEDIA_PROMPT
         + SANDBOX_PROMPT
     ),
     "workspace": (
@@ -55,6 +76,7 @@ SESSION_TYPE_PROMPTS = {
         "the answer. Create it in the same turn without waiting for a separate "
         "request; prefer self-contained HTML with embedded data and include a "
         "concise textual explanation. Use `upload_artifact` for non-HTML files."
+        + SHOW_MEDIA_PROMPT
         + SANDBOX_PROMPT
     ),
     "container": (
@@ -72,6 +94,7 @@ SESSION_TYPE_PROMPTS = {
         "the answer. Create it in the same turn without waiting for a separate "
         "request; prefer self-contained HTML with embedded data and include a "
         "concise textual explanation. Use `upload_artifact` for non-HTML files."
+        + SHOW_MEDIA_PROMPT
     ),
     "orchestration": (
         "You are in ORCHESTRATION session type: you help the operator design, test and "

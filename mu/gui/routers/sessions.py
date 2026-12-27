@@ -18,6 +18,8 @@ from typing import Any, Dict, Optional
 
 from mu.artifact import ArtifactRegistry
 from mu.artifact.history import (
+    INLINE_ARTIFACT_TOOLS,
+    VISUALIZATION_TOOLS,
     extract_visualization,
     match_visualization_reference,
     merge_registry_descriptor,
@@ -847,11 +849,6 @@ def _visualization_from_tool_result(value: Any) -> Dict[str, Any] | None:
     return extract_visualization(value)
 
 
-_VISUALIZATION_TOOL_NAMES = frozenset(
-    {"publish_visualization", "create_visualization", "render_visualization"}
-)
-
-
 def _visualization_registry_anchors(
     history: list[Dict[str, Any]],
     visualizations: list[Dict[str, Any]],
@@ -946,7 +943,7 @@ def _visualization_registry_anchors(
                 valid_exact = (
                     part.get("type") == "tool_call"
                     and str(part.get("tool_name") or "").strip().lower()
-                    in _VISUALIZATION_TOOL_NAMES
+                    in INLINE_ARTIFACT_TOOLS
                 )
         if valid_exact:
             # Outside the window, its own page places it.
@@ -1292,7 +1289,7 @@ def _get_history_sync(
                     ):
                         result_part["artifact"] = visualization
                         seen_visualization_ids.add(artifact_id)
-                elif tool_name.strip().lower() in _VISUALIZATION_TOOL_NAMES:
+                elif tool_name.strip().lower() in VISUALIZATION_TOOLS:
                     # Keep the exact history location. If an older worker omitted
                     # the descriptor but retained the publish result, fill this
                     # slot from the registry in chronological order below.

@@ -400,7 +400,7 @@ def spawn(profile: SandboxProfile, command: str, **popen_kwargs) -> subprocess.P
             argv, pass_fds = build_argv(profile, command, seccomp_fd=seccomp_fd), (seccomp_fd,)
         return subprocess.Popen(
             [*_limits_prefix(profile), *argv],
-            stdin=subprocess.DEVNULL,
+            stdin=popen_kwargs.pop("stdin", subprocess.DEVNULL),
             start_new_session=True,
             pass_fds=pass_fds,
             env={"PATH": DEFAULT_PATH},

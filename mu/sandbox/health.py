@@ -9,6 +9,7 @@ so installing bwrap takes effect without a restart).
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shutil
@@ -34,6 +35,7 @@ CAPABILITY_LABELS = {
     "network": ("Internet works; your computer and local network stay blocked", "Network off"),
     "ssh": ("SSH works through your agent", "SSH off"),
     "docker": ("Docker works through an access grant", "Docker off"),
+    "display": ("Virtual screen works", "Virtual screen off"),
 }
 
 
@@ -303,6 +305,46 @@ def _check_docker() -> Check:
     return Check("docker", "Docker engine", OK, f"engine answers at {probe.socket}")
 
 
+def _display_missing() -> Dict[str, str]:
+    """What the virtual screen needs and this computer lacks: name -> apt package."""
+    missing = {name: package for name, package in (("Xvfb", "xvfb"), ("ffmpeg", "ffmpeg")) if not _which(name)}
+    for library, package in (("libX11.so.6", "libx11-6"), ("libXtst.so.6", "libxtst6")):
+        try:
+            ctypes.CDLL(library)
+        except OSError:
+            missing[library] = package
+    return missing
+
+
+def _check_display(ready: bool) -> Check:
+    """Start a real virtual screen in the sandbox, as ``display_start`` does.
+
+    Optional, so a problem is a warning; it still turns the virtual screen off.
+    """
+    from mu.sandbox import display
+
+    title = "Virtual screen"
+    missing = _display_missing()
+    if missing:
+        return Check("display", title, WARN, f"not installed: {', '.join(missing)}",
+                     f"Run `sudo apt install {' '.join(missing.values())}`, then re-run the checks.")
+    if not ready:
+        return Check("display", title, BLOCKED, "waiting on the sandbox")
+    try:
+        with tempfile.TemporaryDirectory(prefix="mu-health-") as base:
+            work = os.path.join(base, "work")
+            os.makedirs(work)
+            profile = SandboxProfile(cwd=work, home_dir=os.path.join(base, "home"), rw_binds=[work])
+            screen = display.Display("sleep 30", width=320, height=240, cwd=work, profile=profile)
+            try:
+                screen.capture("snapshot", "image/png", 15)
+            finally:
+                screen.close()
+    except (display.DisplayError, runner.SandboxUnavailable, subprocess.TimeoutExpired, OSError) as exc:
+        return Check("display", title, WARN, f"did not start in the sandbox: {exc}")
+    return Check("display", title, OK, "started in the sandbox and took a screenshot")
+
+
 def _check_ssh_agent() -> Check:
     """An agent SSH grants can share: found, owned by this user, answering, holding keys."""
     from mu.sandbox import ssh_agent
@@ -368,6 +410,8 @@ def _capabilities(checks: Dict[str, Check]) -> Dict[str, Capability]:
         Capability(True) if agent.status == OK else off("ssh_agent"))
     caps["docker"] = caps["bash"] if not caps["bash"].available else (
         Capability(True) if checks["docker"].status == OK else off("docker"))
+    caps["display"] = caps["bash"] if not caps["bash"].available else (
+        Capability(True) if checks["display"].status == OK else off("display"))
     return caps
 
 
@@ -386,7 +430,7 @@ def collect(sessions_dir: Optional[str] = None) -> Snapshot:
     smoke = _check_smoke(ready)
     pasta = _check_pasta()
     checks += [smoke, pasta, _check_egress(smoke.status == OK and pasta.status == OK), _check_toolchains(),
-               _check_ssh_agent(), _check_docker(),
+               _check_ssh_agent(), _check_docker(), _check_display(smoke.status == OK),
                _check_scratch(sessions_dir if sessions_dir is not None else _sessions_dir())]
     by_id = {c.id: c for c in checks}
     return Snapshot(checked_at=time.time(), checks=checks, capabilities=_capabilities(by_id))

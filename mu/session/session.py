@@ -1945,3 +1945,10 @@ class Session:
             self.background_tasks.shutdown()
         except Exception:
             logger.debug("background task shutdown failed", exc_info=True)
+        try:
+            from mu.sandbox import display
+            from mu.tools.sandbox.display import owner_of
+
+            display.stop(owner_of(self, getattr(self, "folder_context", None)))
+        except Exception:
+            logger.debug("virtual display shutdown failed", exc_info=True)

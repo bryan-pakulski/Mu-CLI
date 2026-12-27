@@ -25,7 +25,7 @@ def isolated(tmp_path, monkeypatch):
 
 def _snapshot(**status):
     """A snapshot where every check is OK unless overridden by id."""
-    ids = ["bwrap", "userns", "seccomp", "openat2", "smoke", "pasta", "egress",
+    ids = ["bwrap", "userns", "seccomp", "openat2", "smoke", "display", "pasta", "egress",
            "toolchains", "ssh_agent", "docker", "scratch"]
     checks = []
     for cid in ids:
@@ -43,9 +43,9 @@ def test_one_root_cause_is_listed_once_with_everything_it_turns_off():
     )
     problems = snap.problems()
     assert [p["check"] for p in problems] == ["bwrap"]
-    assert set(problems[0]["affects"]) == {"bash", "network", "ssh", "docker"}
+    assert set(problems[0]["affects"]) == {"bash", "network", "ssh", "docker", "display"}
     assert problems[0]["command"] == "pacman -S bubblewrap"
-    assert snap.headline().startswith("Shell, network, ssh and docker are off")
+    assert snap.headline().startswith("Shell, network, ssh, docker and virtual screen are off")
 
 
 def test_warnings_that_turn_nothing_off_come_after_failures():

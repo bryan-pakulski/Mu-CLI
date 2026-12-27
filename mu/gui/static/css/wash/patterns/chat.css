@@ -243,6 +243,7 @@
     .chat-history .visualization-head strong { color: var(--wash-plum); font-size: var(--wash-type-title-3-size); font-weight: 600; }
     .chat-history .visualization-actions { display: flex; gap: var(--wash-space-1); }
     .chat-history .visualization-frame { width: 100%; border: 1px solid var(--wash-hairline); border-radius: var(--wash-radius-md); background: var(--w-glass-fill); }
+    .chat-history .visualization-media { display: block; max-width: 100%; max-height: 70vh; border: 1px solid var(--wash-hairline); border-radius: var(--wash-radius-md); }
 
     /* sub-agent card internals (app.js renders the sap-* hooks) */
     .w-subagents .sap-header { border-radius: var(--wash-radius-md); }

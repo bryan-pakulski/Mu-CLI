@@ -12,7 +12,7 @@ import { queueIfOffline, useConnectionStore } from '../store/connection';
 import { useContextFillStore } from '../store/contextFill';
 import { revisionToken } from '../api/offlineQueue';
 import { isPlanModeBlocked, refreshPlanMode } from '../api/planMode';
-import type { ArtifactDescriptor } from '../api/artifacts';
+import { inlineMediaKind, type ArtifactDescriptor } from '../api/artifacts';
 import type { AttachmentDescriptor } from '../api/attachments';
 import type { ToolCallView } from '../ui/ToolCard';
 import type { TurnReceipt } from '../api/modeState';
@@ -111,10 +111,10 @@ export interface LiveSubagent {
 type StreamEvent = { kind: string; [key: string]: unknown };
 type ActiveSessionState = { active?: boolean; is_busy?: boolean; external_active?: boolean; external_last_at?: number; revision?: number | string; plan_mode?: boolean };
 
-function asVisualization(value: unknown): ArtifactDescriptor | null {
+function asInlineArtifact(value: unknown): ArtifactDescriptor | null {
   if (!value || typeof value !== 'object') return null;
   const artifact = value as ArtifactDescriptor;
-  return artifact.kind === 'visualization' && typeof artifact.artifact_id === 'string'
+  return typeof artifact.artifact_id === 'string' && (artifact.kind === 'visualization' || inlineMediaKind(artifact))
     ? artifact
     : null;
 }
@@ -187,7 +187,7 @@ export function historyToMessages(turns: SessionHistoryTurn[]): ChatMessage[] {
           if (owner.tool) owner.tool = { ...owner.tool, result: part.preview };
         }
       }
-      const artifact = asVisualization(part.artifact);
+      const artifact = asInlineArtifact(part.artifact);
       if (part.type === 'subagent_panel' && Array.isArray(part.agents)) {
         flushText();
         const agents = part.agents
@@ -1478,7 +1478,7 @@ export function useChatSession(activeSessionName: string | null) {
     }
 
     if (kind === 'artifact_created') {
-      const artifact = asVisualization(event.artifact);
+      const artifact = asInlineArtifact(event.artifact);
       if (artifact) {
         setMessages(current => {
           const updated = [...current];

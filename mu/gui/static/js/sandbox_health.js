@@ -12,7 +12,7 @@
     const run = box.querySelector('[data-sandbox-run]');
     // Health status → the shared status vocabulary (vocabulary.json `status`).
     const STATUS = { ok: 'done', warn: 'waiting', fail: 'failed', blocked: 'pending' };
-    const CAP_TITLES = { file_tools: 'File tools', bash: 'Shell', network: 'Network', ssh: 'SSH', docker: 'Docker' };
+    const CAP_TITLES = { file_tools: 'File tools', bash: 'Shell', network: 'Network', ssh: 'SSH', docker: 'Docker', display: 'Virtual screen' };
 
     function sign(status) {
         const vocab = (window.WASH && window.WASH.vocabulary && window.WASH.vocabulary.status) || {};
@@ -197,7 +197,7 @@
             const res = await fetch('/api/sandbox/defaults', { credentials: 'same-origin' });
             if (!res.ok) return;
             const s = (await res.json()).settings;
-            for (const k of ['toolchains', 'bash', 'network', 'ssh', 'docker', 'limits']) defForm[k].checked = !!s[k];
+            for (const k of ['toolchains', 'bash', 'network', 'ssh', 'docker', 'window', 'limits']) defForm[k].checked = !!s[k];
             defForm.grant_minutes.value = s.grant_minutes;
         } catch { /* the form keeps its blanks */ }
     }

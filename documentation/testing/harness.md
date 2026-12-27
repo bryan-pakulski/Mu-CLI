@@ -148,6 +148,8 @@ Must prove:
 |---|---|---|---|
 | `test_sandbox_safe_fs.py` | 12 | 0.1 s | `openat2` confinement: escapes, swapped links, atomic writes, quotas, rename/rmdir |
 | `test_sandbox_runner.py` | 17 | 2 s | bwrap runner: hidden host, read-only system, clean env, masks, limits, fail closed |
+| `test_window_share.py` | 8 | 3 s | Window grants: off by default, capture only while shared, ends with the grant, clips saved |
+| `test_virtual_display.py` | 14 | 3 s | Virtual display: bounded input, approval, never unsandboxed, real app run (needs Xvfb) |
 | `test_session_roots.py` | 10 | 0.1 s | Closed path rules for chat and workspace; credential dirs; `read_document` |
 | `test_sandbox_health.py` | 5 | 0.2 s | Health checks and the capabilities they gate |
 | `test_workspace_bash_sandbox.py` | 8 | 3 s | Workspace shell and codex in the sandbox; container shells unwrapped |
@@ -304,6 +306,7 @@ Must prove:
 |---|---|---|---|
 | `test_sandbox_health_gui.py` | 3 | 0.3 s | Sandbox health and opt-ins over REST and SSE |
 | `test_sandbox_grants_gui.py` | 4 | 0.3 s | Grants: approve, narrow, deny, revoke; CSRF; SSE |
+| `test_window_share_gui.py` | 3 | 3 s | Browser tab side of a window share; clips stream in ranges |
 | `test_sandbox_principal.py` | 3 | 0.2 s | Sandbox-tagged requests need a live grant and stay read-only |
 | `test_device_pairing.py` | 26 | 3.4 s | Device pairing: the store, lockouts, the gate, browser pairing page and cookie, CSRF, revocation |
 | `test_gui_files.py` | 27 | 0.3 s | Workspace panel file explorer + editor backend (`/api/files`) |

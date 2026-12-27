@@ -90,7 +90,7 @@
                 <section class="msg visualization w-msg" data-role="visualization">
                     <div class="visualization-head">
                         <div>
-                            <div class="role visualization-kind">Visualization</div>
+                            <div class="role visualization-kind" x-text="t.media === 'video' ? 'Recording' : t.media === 'image' ? 'Capture' : 'Visualization'"></div>
                             <strong x-text="t.artifact.title || t.artifact.name"></strong>
                         </div>
                         <div class="visualization-actions">
@@ -98,13 +98,22 @@
                             <a class="w-btn" data-variant="ghost" data-size="sm" :href="t.artifact.download_url" download>Download</a>
                         </div>
                     </div>
-                    <iframe class="visualization-frame"
-                            :src="visualizationThemeUrl(t.artifact.view_url, $store.theme.current)"
-                            :title="t.artifact.title || t.artifact.name || 'Interactive visualization'"
-                            :style="'height:' + t.height + 'px'"
-                            loading="lazy"
-                            referrerpolicy="no-referrer"
-                            sandbox="allow-scripts allow-forms allow-modals allow-downloads"></iframe>
+                    <template x-if="t.media === 'video'">
+                        <video class="visualization-media" :src="t.artifact.view_url" controls playsinline preload="metadata"
+                               :aria-label="t.artifact.title"></video>
+                    </template>
+                    <template x-if="t.media === 'image'">
+                        <img class="visualization-media" :src="t.artifact.view_url" loading="lazy" :alt="t.artifact.title">
+                    </template>
+                    <template x-if="!t.media">
+                        <iframe class="visualization-frame"
+                                :src="visualizationThemeUrl(t.artifact.view_url, $store.theme.current)"
+                                :title="t.artifact.title || t.artifact.name || 'Interactive visualization'"
+                                :style="'height:' + t.height + 'px'"
+                                loading="lazy"
+                                referrerpolicy="no-referrer"
+                                sandbox="allow-scripts allow-forms allow-modals allow-downloads"></iframe>
+                    </template>
                     <noscript>
                         <a :href="t.artifact.view_url" target="_blank" rel="noopener noreferrer">Open visualization</a>
                     </noscript>

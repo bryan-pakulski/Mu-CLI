@@ -9,6 +9,7 @@ approve a grant. Without a prompt, the tool waits a short while and reports.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from mu.sandbox import grants
@@ -66,6 +67,25 @@ def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
     return grants.STORE.get(grant.id) or grant
 
 
+def _window_ready(grant: grants.Grant, args) -> dict[str, Any]:
+    """Approval only allows a share: wait for the operator to pick and confirm the window."""
+    from mu.sandbox import window_share
+
+    wait = max(0, min(MAX_WAIT_SECONDS, int(args.get("wait_seconds", DEFAULT_WAIT_SECONDS) or 0)))
+    deadline = time.monotonic() + wait
+    while True:
+        shared = grant.id in window_share.BROKER.live(grant.scope)
+        current = grants.STORE.get(grant.id) or grant
+        if shared or current.status != grants.ACTIVE or time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    if current.status != grants.ACTIVE:
+        return _error("grant_ended", f"The window grant is {current.status}.")
+    message = ("The window is shared; use window_snapshot or window_record." if shared else
+               "Approved, but the user hasn't picked a window yet. They choose it in Mu in a desktop browser.")
+    return {"ok": True, "error_code": None, "message": message, "data": {**current.to_dict(), "shared": shared}}
+
+
 @tool(
     name="request_access",
     description=(
@@ -74,7 +94,9 @@ def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
         "(kind=ssh; private keys are never shared), a local port (kind=port, target=port), "
         "one host on the local network (kind=host, target=host:port, e.g. a LAN git server) or "
         "the Docker engine (kind=docker; root-equivalent on the host, so ask only when the task "
-        "needs containers). "
+        "needs containers) or one window on the user's desktop to look at and record (kind=window, "
+        "target=which window you need, e.g. 'the Godot game window'; the user picks it, and you can't "
+        "click or type in it). "
         "Every grant expires (default 15 min, max 8 h). Only the operator can approve, narrow "
         "or deny it; you cannot approve your own request. Waits up to wait_seconds for the "
         "decision, then returns the grant's status. Approved access applies to the next command."
@@ -83,7 +105,7 @@ def _ask_operator(context, grant: grants.Grant) -> grants.Grant:
         "type": "object",
         "properties": {
             "kind": {"type": "string", "enum": list(grants.KINDS)},
-            "target": {"type": "string", "description": "Folder path, port number, or host:port. Ignored for ssh and docker."},
+            "target": {"type": "string", "description": "Folder path, port number, host:port, or a description of the window. Ignored for ssh and docker."},
             "mode": {"type": "string", "enum": list(grants.MODES), "default": "ro",
                      "description": "Folders only: ro (default) or rw."},
             "duration_minutes": {"type": "integer", "minimum": 1, "maximum": grants.MAX_SECONDS // 60,
@@ -115,6 +137,8 @@ def request_access(args, context):
         return _error("grant_refused", "SSH is turned off for this session")
     if str(args.get("kind") or "") == "docker" and not access.docker:
         return _error("grant_refused", "Docker is turned off for this session")
+    if str(args.get("kind") or "") == "window" and not access.window:
+        return _error("grant_refused", "Window sharing is off for this session; the user can turn it on in Access")
     minutes = args.get("duration_minutes") or access.grant_minutes
     try:
         grant = grants.STORE.request(
@@ -131,6 +155,8 @@ def request_access(args, context):
     if grant.status == grants.PENDING:
         wait = max(0, min(MAX_WAIT_SECONDS, int(args.get("wait_seconds", DEFAULT_WAIT_SECONDS) or 0)))
         grant = grants.STORE.wait(grant.id, wait)
+    if grant.kind == "window" and grant.status == grants.ACTIVE:
+        return _window_ready(grant, args)
     messages = {
         grants.ACTIVE: f"Granted until expiry in {grant.remaining() // 60} min; it applies to your next command.",
         grants.DENIED: "The operator denied this request.",

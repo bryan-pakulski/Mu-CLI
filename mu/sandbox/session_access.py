@@ -16,6 +16,8 @@ every session that hasn't overridden it.
   supports sandbox networking.
 - ``ssh``: ``False`` refuses SSH access grants (and drops any that are active).
 - ``docker``: ``False`` refuses Docker access grants (and drops any that are active).
+- ``window``: ``True`` lets this session ask to see a window the operator picks. Off by
+  default: images go to the model provider and can't be scrubbed for secrets.
 - ``env`` / ``ro_paths``: extra opt-ins for this session only, validated exactly
   like workspace opt-ins (no provider keys, secrets, ``/``, ``$HOME`` or Mu state).
 - ``pci_devices``: GPUs and accelerators (PCI addresses) this session's shell may use.
@@ -43,7 +45,7 @@ MAX_GRANT_MINUTES = 8 * 60
 DEFAULTS_KEY = "*defaults*"
 FOLDER_MODES = ("ro", "off")
 # Fields a default can set; folders are per session only (each session has its own).
-DEFAULT_FIELDS = ("toolchains", "bash", "network", "ssh", "docker", "limits", "grant_minutes")
+DEFAULT_FIELDS = ("toolchains", "bash", "network", "ssh", "docker", "window", "limits", "grant_minutes")
 
 
 @dataclass
@@ -54,6 +56,7 @@ class SessionAccess:
     network: bool = True
     ssh: bool = True
     docker: bool = True
+    window: bool = False
     env: List[str] = field(default_factory=list)
     ro_paths: List[str] = field(default_factory=list)
     pci_devices: List[str] = field(default_factory=list)
@@ -94,6 +97,7 @@ def validate(access: SessionAccess) -> SessionAccess:
         folders[os.path.realpath(os.path.expanduser(str(raw)))] = mode
     return SessionAccess(folders=folders, toolchains=bool(access.toolchains), bash=bool(access.bash),
                          network=bool(access.network), ssh=bool(access.ssh), docker=bool(access.docker),
+                         window=bool(access.window),
                          env=clean.env, ro_paths=clean.ro_paths, pci_devices=clean.pci_devices,
                          grant_minutes=minutes, limits=bool(access.limits),
                          unconfined=bool(access.unconfined))

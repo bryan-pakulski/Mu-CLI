@@ -50,6 +50,15 @@ Before the command starts, these destinations are made unreachable:
 
 DNS goes through a single forwarded address. The sandbox is IPv4 only. If the network can't be locked down, the command fails instead of running open.
 
+## Virtual display
+
+`display_start` runs a graphical app or game on a private screen inside the sandbox. The agent controls it with `display_input` and watches it with `display_snapshot` and `display_record`. Your desktop, mouse and keyboard aren't involved.
+
+- Starting an app needs approval, like a shell command. That approval covers the input sent to it.
+- It needs `Xvfb` and `ffmpeg` on the computer (`sudo apt install xvfb ffmpeg`).
+- Graphics use software rendering, so heavy 3D games run slowly. There's no sound.
+- There's one display per session. It closes with the session. It's refused when the session is unconfined.
+
 ## Standing opt-ins
 
 Use these for things a workspace always needs, such as your orchestration config.
@@ -70,6 +79,7 @@ For anything else, the agent asks and you decide.
    - `port`: one host port on `127.0.0.1`.
    - `host`: one `host:port` on your local network, such as a LAN git server. Only that destination opens; the rest of the LAN and your computer stay blocked.
    - `docker`: the Docker engine socket, with `DOCKER_HOST` set. This is root-equivalent on your computer, so it is never on by default. Turn the Docker switch off in Access to refuse these requests and drop active grants.
+   - `window`: one window you pick, to look at and record. See [Window sharing](#window-sharing).
 2. The request waits for you on the web (session header), on Android (Settings → Sandbox access), or in the terminal (`/grants`).
 3. You approve, set how long it lasts, narrow it (read-only, a subfolder) or deny it. You can never widen its folder or mode.
 4. The grant applies from the agent's next command.
@@ -80,6 +90,20 @@ Rules:
 - Grants last 15 minutes by default and 8 hours at most. They're kept in memory only, so a restart ends them all.
 - Expiry or revoke takes effect on the next command. Background commands that used the grant are killed.
 - Every request, decision and end is written to `grants_audit.jsonl` in Mu's state folder.
+
+### Window sharing
+
+Off by default. Turn on **Window sharing** in the session's Access panel (or `/access window on`).
+
+1. The agent asks for a window by description, such as "the Godot game window". It never sees a list of your windows.
+2. In Mu on a desktop browser, choose the window in the browser's picker, check the preview, then confirm. Until you confirm, the agent gets nothing.
+3. The agent can use `window_snapshot` for stills and `window_record` for video without sound. `keep_last_seconds` saves only the end of a recording. Images and clips show in the chat. So do browser snapshots, and PNG, JPEG, MP4 or WebM files published with `upload_artifact`.
+
+- Sharing ends when the grant expires, you revoke it, you stop it, or the Mu tab closes or reloads.
+- Pictures go to the model provider and can't be scrubbed for secrets.
+- Mu refuses a whole screen when the browser reports one. Firefox doesn't, so check the preview.
+- The agent can't click or type in a shared window.
+- The browser needs `localhost` or HTTPS. Android and the terminal can't pick a window.
 
 ### Mu's own port
 
@@ -143,6 +167,7 @@ Settings are kept in Mu's state folder, which sandboxes and tools can't reach. T
 | `pasta` | Commands get no network; port grants do nothing |
 | SSH agent | SSH grants are refused. The check says why (no socket, stale `SSH_AUTH_SOCK`, not an agent, no keys) and how to fix it: `systemctl --user enable --now ssh-agent.socket`, then `ssh-add` |
 | Docker engine | Docker grants are refused. The check says why (no socket, not in the `docker` group, engine not answering) |
+| `Xvfb`, `ffmpeg` or X11 libraries | No virtual screen; everything else works. The check names what is missing and the install command, then starts a real screen in the sandbox to prove it works |
 | Network lockdown fails | The command fails |
 
 The sandbox never falls back to a plain host shell.

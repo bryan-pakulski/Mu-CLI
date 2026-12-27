@@ -41,17 +41,100 @@ def _decode_json_layers(value: Any, limit: int = 4) -> Any:
     return current
 
 
+# Captures (window_snapshot, window_record...) that the chat shows in place.
+INLINE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "video/mp4", "video/webm"})
+
+
+# Tools whose calls can put a card in the chat; replay anchors cards to these calls.
+VISUALIZATION_TOOLS = frozenset({"publish_visualization", "create_visualization", "render_visualization"})
+INLINE_ARTIFACT_TOOLS = VISUALIZATION_TOOLS | {
+    "upload_artifact", "browser_snapshot", "window_snapshot", "window_record",
+    "display_input", "display_snapshot", "display_record",
+}
+
+
+def timeline_anchor(
+    context, args: dict[str, Any]
+) -> tuple[str, int, int]:
+    """Locate this publish call in durable history without trusting indexes alone.
+
+    The stable user-turn id survives session reload and completed-turn
+    compaction. Numeric indexes are stored only to retain the exact live tool
+    boundary while that boundary still exists; replay validates them against
+    the stable turn before using them.
+    """
+    session = getattr(context, "session", None)
+    manager = getattr(session, "session_manager", None)
+    history = list(getattr(manager, "history", []) or [])
+    if not history:
+        return "", -1, -1
+
+    try:
+        turn_index = int(getattr(manager, "_active_turn_start_index", -1))
+    except (TypeError, ValueError):
+        turn_index = -1
+    if not (0 <= turn_index < len(history)):
+        turn_index = -1
+    if turn_index < 0 or history[turn_index].get("role") != "user":
+        turn_index = next(
+            (
+                index
+                for index in range(len(history) - 1, -1, -1)
+                if history[index].get("role") == "user"
+                and history[index].get("timeline_id")
+            ),
+            -1,
+        )
+    turn_id = (
+        str(history[turn_index].get("timeline_id") or "")
+        if turn_index >= 0
+        else ""
+    )
+    if not turn_id:
+        return "", -1, -1
+
+    wanted_name = str(args.get("name") or "")
+    history_index = -1
+    part_index = -1
+    for candidate_index in range(len(history) - 1, turn_index, -1):
+        parts = history[candidate_index].get("parts", []) or []
+        for candidate_part_index in range(len(parts) - 1, -1, -1):
+            part = parts[candidate_part_index]
+            if part.get("type") != "tool_call":
+                continue
+            if str(part.get("tool_name") or "").strip().lower() not in INLINE_ARTIFACT_TOOLS:
+                continue
+            tool_args = (
+                part.get("tool_args")
+                if isinstance(part.get("tool_args"), dict)
+                else {}
+            )
+            if wanted_name and str(tool_args.get("name") or "") != wanted_name:
+                continue
+            history_index = candidate_index
+            part_index = candidate_part_index
+            break
+        if history_index >= 0:
+            break
+    return turn_id, history_index, part_index
+
+
+def is_inline_media(value: dict[str, Any]) -> bool:
+    mime_type = str(value.get("mime_type") or "").split(";", 1)[0].strip().lower()
+    return value.get("kind") == "file" and value.get("display") == "inline" and mime_type in INLINE_MEDIA_TYPES
+
+
 def _normalized_visualization(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
-    if value.get("kind") != "visualization":
+    if value.get("kind") != "visualization" and not is_inline_media(value):
         return None
     artifact_id = str(value.get("artifact_id") or "").strip()
     if not artifact_id:
         return None
     out = {key: value[key] for key in _ALLOWED_FIELDS if key in value}
     out["artifact_id"] = artifact_id
-    out["kind"] = "visualization"
+    out["kind"] = value["kind"]
     return out
 
 

@@ -190,6 +190,8 @@ export function SettingsScreen() {
               onValueChange={v => saveDefault({ ssh: v })} testID="defaults-ssh" />
             <SwitchRow label="Docker" hint="Only through an access grant you approve." value={defaults?.docker ?? true} disabled={!defaults}
               onValueChange={v => saveDefault({ docker: v })} testID="defaults-docker" />
+            <SwitchRow label="Window sharing" hint="The agent can ask to see one window you pick in a desktop browser." value={defaults?.window ?? false} disabled={!defaults}
+              onValueChange={v => saveDefault({ window: v })} testID="defaults-window" />
             <SwitchRow label="Resource limits" hint="CPU-time and file-size caps. Off for long builds or training." value={defaults?.limits ?? true} disabled={!defaults}
               onValueChange={v => saveDefault({ limits: v })} testID="defaults-limits" />
         </Section>

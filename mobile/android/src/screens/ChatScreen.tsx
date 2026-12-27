@@ -29,6 +29,8 @@ import { EffortControl } from '../components/EffortControl';
 import { GeneratingIndicator } from '../components/GeneratingIndicator';
 import { usePlanMode } from '../components/PlanModeIndicator';
 import { SubagentActivityPanel } from '../components/SubagentActivityPanel';
+import { inlineMediaKind } from '../api/artifacts';
+import { MediaCard } from '../components/MediaCard';
 import { VisualizationCard } from '../components/VisualizationCard';
 import { NeedsYouBanner } from '../components/PromptHost';
 import { LoopMissionStrip } from '../components/chat/LoopMissionStrip';
@@ -574,6 +576,7 @@ const MessageRow = React.memo(function MessageRow({ item, crumbs, receipt, live,
   const after = crumbs?.length ? <View style={styles.crumbs}>{crumbs.map(r => <ResolvedLine key={r.id} record={r} />)}</View> : null;
 
   if (item.role === 'visualization' && item.artifact && sessionName) {
+    if (inlineMediaKind(item.artifact)) return <View style={styles.block}><MediaCard artifact={item.artifact} sessionName={sessionName} />{after}</View>;
     return <View style={styles.block}><VisualizationCard artifact={item.artifact} sessionName={sessionName} onInteractionChange={onVisualizationInteractionChange} />{after}</View>;
   }
   if (item.role === 'subagent_panel' && item.subagents?.length) {

@@ -849,7 +849,12 @@ document.addEventListener("alpine:init", () => {
         },
 
         _visualizationTurn(artifact, name) {
-            if (!artifact || artifact.kind !== "visualization" || !artifact.artifact_id) return null;
+            if (!artifact || !artifact.artifact_id) return null;
+            const mime = String(artifact.mime_type || "").split(";")[0].trim().toLowerCase();
+            const media = artifact.kind === "file" && artifact.display === "inline"
+                ? ({ "image/png": "image", "image/jpeg": "image", "video/mp4": "video", "video/webm": "video" })[mime] || null
+                : null;
+            if (artifact.kind !== "visualization" && !media) return null;
             const sessionName = name || this.currentName || "";
             const artifactId = String(artifact.artifact_id);
             const encodedSession = encodeURIComponent(sessionName);
@@ -858,6 +863,7 @@ document.addEventListener("alpine:init", () => {
             return {
                 id: `viz-${artifactId}`,
                 role: "visualization",
+                media,
                 artifact: {
                     ...artifact,
                     title: artifact.title || artifact.name || "Visualization",
@@ -4057,6 +4063,7 @@ ${problem.text}`, "error", 16000);
                         + sw("network", s.network, "Internet", "Internet only; your computer and local network stay blocked" + unavailable("network"))
                         + sw("ssh", s.ssh, "SSH", "Only through an access grant you approve" + unavailable("ssh"))
                         + sw("docker", s.docker, "Docker", "Only through an access grant you approve; full control of the host's containers" + unavailable("docker"))
+                        + sw("window", s.window, "Window sharing", "The agent can ask to see and record one window you pick. Pictures go to the model provider, secrets included")
                         + sw("limits", s.limits, "Resource limits", "CPU time and file size capped. Off for long builds or training."))}
                     ${devices.length ? group("GPUs and accelerators", devices.map(d => sw("pci", (s.pci_devices || []).includes(d.address), d.name, d.address + (d.driver ? ` · ${d.driver}` : "") + (d.usable ? "" : " · not usable on this computer"), ` value="${esc(d.address)}"${d.usable ? "" : " disabled"}`)).join("")) : ""}
                     <details class="w-access__more"><summary class="w-access__title">More</summary>
@@ -4116,7 +4123,7 @@ ${problem.text}`, "error", 16000);
                     </select></label>` : ""}
                     <label class="w-field"><span class="w-field__label">Minutes (up to ${minutes})</span><input class="w-input" type="number" name="minutes" min="1" max="${minutes}" value="${minutes}"></label>
                     <div class="w-btn-row">
-                        <button type="submit" class="w-btn" data-variant="primary">Allow</button>
+                        <button type="submit" class="w-btn" data-variant="primary">${grant.kind === "window" ? "Allow and choose window" : "Allow"}</button>
                         <button type="button" class="w-btn" data-variant="secondary" data-grant-deny>Deny</button>
                     </div>
                 </form>`;
@@ -4128,6 +4135,8 @@ ${problem.text}`, "error", 16000);
                     duration_minutes: Number(f.get("minutes")) || undefined,
                     mode: f.get("mode") || undefined,
                     target: f.get("target") || undefined,
+                }).then(decided => {
+                    if (decided?.kind === "window") Alpine.store("windowShare")?.choose(decided);
                 });
             });
             body.querySelector("[data-grant-deny]").addEventListener("click", () => this.decide(grant.id, "deny"));
@@ -7336,6 +7345,11 @@ function routeEvent(ev) {
             window.dispatchEvent(new CustomEvent("mu:sandbox-grant", { detail: data }));
             break;
         }
+        case "window_share": {
+            // A share started or ended, or the agent wants a capture (window_share.js).
+            window.dispatchEvent(new CustomEvent("mu:window-share", { detail: data }));
+            break;
+        }
         case "sandbox_health": {
             // Host-wide: the sandbox health snapshot changed (re-run or startup probe).
             window.dispatchEvent(new CustomEvent("mu:sandbox-health", { detail: data }));
@@ -8092,9 +8106,16 @@ function promptModal() {
             }
         },
 
+        // The pending window grant this prompt is about, if it is one.
+        windowRequest() {
+            const args = this.prompt?.tool_args;
+            if (this.prompt?.tool_name !== "request_access" || args?.kind !== "window") return null;
+            return Alpine.store("sandbox").grantsFor(Alpine.store("chat").currentName, "pending")
+                .find(g => g.kind === "window" && g.target === args.target) || null;
+        },
         okLabel() {
             switch (this.shape) {
-                case "tool_approval": return "Approve";
+                case "tool_approval": return this.windowRequest() ? "Approve and choose window" : "Approve";
                 case "confirm":       return "Yes";
                 case "diff":          return "Approve";
                 default:              return "OK";
@@ -8180,6 +8201,7 @@ function promptModal() {
                 case "diff":          payload = { approved: true }; break;
                 default:              payload = { value: this.value };
             }
+            const windowGrant = this.shape === "tool_approval" ? this.windowRequest() : null;
             const answered = await Alpine.store("prompts").answer(this.id, payload);
             // Keep the prompt card in place if the POST did not reach the
             // server; otherwise the blocked agent thread has no way to
@@ -8192,6 +8214,9 @@ function promptModal() {
                 toolName: this.prompt.tool_name || "",
                 cancelled: false,
             });
+            // Straight after the click, while the browser still allows its picker. If it
+            // refuses, the session header offers "Choose window".
+            if (windowGrant) Alpine.store("windowShare")?.choose({ ...windowGrant, status: "active" });
         },
         async cancel() {
             if (this.id) {

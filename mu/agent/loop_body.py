@@ -2966,6 +2966,13 @@ def run_turn(session, text, *, origin="user"):
                     "publish_visualization",
                     "create_visualization",
                     "render_visualization",
+                    "upload_artifact",
+                    "browser_snapshot",
+                    "window_snapshot",
+                    "window_record",
+                    "display_input",
+                    "display_snapshot",
+                    "display_record",
                 }:
                     try:
                         from mu.artifact.history import extract_visualization

@@ -49,6 +49,17 @@
         <template x-for="g in $store.sandbox.grantsFor($store.chat.currentName, 'active')" :key="g.id">
             <li class="w-chathead__grant" data-status="active">
                 <span x-text="`${$store.sandbox.describe(g)} · ${$store.sandbox.remaining(g)} left`"></span>
+                <template x-if="g.kind === 'window' && !$store.windowShare.sharing(g.id)">
+                    <button type="button" class="w-btn" data-size="sm" data-variant="secondary"
+                            @click="$store.windowShare.choose(g)">Choose window</button>
+                </template>
+                <template x-if="g.kind === 'window' && $store.windowShare.sharing(g.id)">
+                    <span role="status" x-text="$store.windowShare.isRecording(g.id) ? 'Recording' : 'Sharing'"></span>
+                </template>
+                <template x-if="g.kind === 'window' && $store.windowShare.sharing(g.id)">
+                    <button type="button" class="w-btn" data-size="sm" data-variant="ghost"
+                            @click="$store.windowShare.stop(g.id)">Stop sharing</button>
+                </template>
                 <button type="button" class="w-btn" data-size="sm" data-variant="ghost"
                         @click="$store.sandbox.decide(g.id, 'revoke')">Revoke</button>
             </li>

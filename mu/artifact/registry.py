@@ -153,19 +153,19 @@ class ArtifactRegistry:
                     ),
                 }
             )
-            turn_id = str(timeline_turn_id or "").strip()[:200]
-            if turn_id:
-                descriptor["timeline_turn_id"] = turn_id
-            for key, value in (
-                ("timeline_history_index", timeline_history_index),
-                ("timeline_part_index", timeline_part_index),
-            ):
-                try:
-                    parsed = int(value) if value is not None else -1
-                except (TypeError, ValueError):
-                    parsed = -1
-                if parsed >= 0:
-                    descriptor[key] = parsed
+        turn_id = str(timeline_turn_id or "").strip()[:200]
+        if turn_id:
+            descriptor["timeline_turn_id"] = turn_id
+        for key, value in (
+            ("timeline_history_index", timeline_history_index),
+            ("timeline_part_index", timeline_part_index),
+        ):
+            try:
+                parsed = int(value) if value is not None else -1
+            except (TypeError, ValueError):
+                parsed = -1
+            if parsed >= 0:
+                descriptor[key] = parsed
         return descriptor
 
     @staticmethod

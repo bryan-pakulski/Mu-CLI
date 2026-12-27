@@ -354,7 +354,7 @@ def _save_job_evidence(png_path: str, name: str, caption: str) -> str | None:
     phase="browser",
     description=(
         "Render a URL or local HTML file in headless Chromium and return a screenshot (registered as a "
-        "session artifact; vision models see it) plus the page text. Use it to check UI you built or changed. "
+        "session artifact and shown to the user in the chat; vision models see it) plus the page text. Use it to check UI you built or changed. "
         "Inside a container session or job sandbox, http://localhost:<port> reaches the dev server you started "
         "there. Options: device (desktop/tablet/mobile) or width/height, color_scheme (light/dark), wait_for a "
         "selector, capture one element (selector), and actions run before the capture on local targets "
@@ -528,13 +528,15 @@ def browser_snapshot(args: Dict[str, Any], context) -> Dict[str, Any]:
                                   f"{', ' + options['context'].get('color_scheme', '') if options['context'].get('color_scheme') else ''})")
     try:
         registry = _registry(context)
+        turn_id, history_index, part_index = timeline_anchor(context, args)
         descriptor = registry.add(
             name=name if name.endswith(".png") else f"{name}.png",
             source_path=tmp_png,
             mime_type="image/png",
             kind="file",
-            display="download",
+            display="inline",
             title=f"Browser snapshot: {title or url}",
+            timeline_turn_id=turn_id, timeline_history_index=history_index, timeline_part_index=part_index,
         )
     except Exception as exc:
         if tmp_png and os.path.exists(tmp_png):

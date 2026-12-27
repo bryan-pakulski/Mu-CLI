@@ -29,6 +29,8 @@ WRITE_TOOLS: Set[str] = {
     "search_and_replace_file",
     "bash",
     "bash_background",
+    "display_start",
+    "display_input",
     "bash_kill",
     # Sub-agents inherit YOLO and can write freely — block at the spawn site.
     "spawn_agent",

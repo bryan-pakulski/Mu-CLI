@@ -130,6 +130,8 @@ export function AccessScreen() {
             value={s?.ssh ?? true} disabled={busy || !s} onValueChange={v => save({ ssh: v })} testID="access-ssh" />
           <SwitchRow label="Docker" hint={capHint('docker', "Only through an access grant you approve; full control of the host's containers.")}
             value={s?.docker ?? true} disabled={busy || !s} onValueChange={v => save({ docker: v })} testID="access-docker" />
+          <SwitchRow label="Window sharing" hint="The agent can ask to see and record one window. You pick it in Mu on a desktop browser. Pictures go to the model provider, secrets included."
+            value={s?.window ?? false} disabled={busy || !s} onValueChange={v => save({ window: v })} testID="access-window" />
           <SwitchRow label="Resource limits" hint="CPU time and file size capped. Turn off for long builds or training runs."
             value={s?.limits ?? true} disabled={busy || !s} onValueChange={v => save({ limits: v })} testID="access-limits" />
         </Section>

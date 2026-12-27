@@ -40,7 +40,7 @@ from .hooks import (
 
 
 # Tools whose first/only argument is a shell command we want to inspect.
-GUARDED_TOOLS = {"bash", "bash_background"}
+GUARDED_TOOLS = {"bash", "bash_background", "display_start"}
 
 
 # Patterns matched against the raw command string. Each entry: (label, regex).

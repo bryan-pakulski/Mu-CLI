@@ -527,6 +527,8 @@ def browser_snapshot(args: Dict[str, Any], context) -> Dict[str, Any]:
     evidence = _save_job_evidence(tmp_png, name, f"{title or final_url} ({options['device']}"
                                   f"{', ' + options['context'].get('color_scheme', '') if options['context'].get('color_scheme') else ''})")
     try:
+        from mu.artifact.history import timeline_anchor
+
         registry = _registry(context)
         turn_id, history_index, part_index = timeline_anchor(context, args)
         descriptor = registry.add(

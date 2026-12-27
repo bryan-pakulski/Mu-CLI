@@ -58,6 +58,7 @@ DNS goes through a single forwarded address. The sandbox is IPv4 only. If the ne
 - It needs `Xvfb` and `ffmpeg` on the computer (`sudo apt install xvfb ffmpeg`).
 - Graphics use software rendering, so heavy 3D games run slowly. There's no sound.
 - There's one display per session. It closes with the session. It's refused when the session is unconfined.
+- There's no window manager, so the display does its focus job: the newest window gets keyboard focus, and a click focuses the window under the pointer. Apps that ignore keys while unfocused (many games) still get input. Each result names the focused window.
 
 ## Standing opt-ins
 

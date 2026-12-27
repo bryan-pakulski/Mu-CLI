@@ -47,6 +47,11 @@ def _current(context) -> display.Display:
 def _result(message: str, data: dict, artifacts: list | None = None) -> dict[str, Any]:
     if data.get("running") is False:
         message += f" The app has exited (code {data.get('exit_code')})."
+    elif "windows" in data:
+        if not data["windows"]:
+            message += " No app window is showing yet, so keys have nowhere to go."
+        elif data.get("focus"):
+            message += f" Keyboard focus: {data['focus']}."
     return {"ok": True, "error_code": None, "message": message, "data": data, "artifacts": artifacts or []}
 
 
@@ -151,7 +156,9 @@ def display_start(args, context):
         "move/click/mouse_down/mouse_up/scroll (x, y; button 1 left, 2 middle, 3 right; count; amount, "
         "positive scrolls down), move_by (dx, dy; for mouse-look), press (keys pressed together, hold_ms), "
         "key_down/key_up (keys), type (text), wait (ms). Keys are characters or names such as Return, Escape, "
-        "space, Up, Shift_L, F1. snapshot=true returns an image afterwards."
+        "space, Up, Shift_L, F1. Keys go to the focused window: the newest window is focused for you and a "
+        "click focuses the window under it, so no focus helper is needed. The result names the focused "
+        "window. snapshot=true returns an image afterwards."
     ),
     parameters={"type": "object", "properties": {
         "actions": {"type": "array", "items": {"type": "object"}, "description": f"1 to {MAX_ACTIONS} steps."},

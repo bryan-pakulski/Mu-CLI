@@ -78,6 +78,8 @@ python3 -m pytest tests/ -q
 - `mu/ui/` — terminal input, rendering, selection, and streaming UI.
 - `mu/trace/` — JSONL trace emission, parsing, and snapshots.
 - `mu/jobs/` — job board, workers, review, verification, and receipts.
+- `mu/notes/` — the operator's notes and mind maps, and `@[[note]]` expansion
+  (`documentation/notes.md`).
 - `mu/orchestration/` — fleet orchestration master: catalog, runs, signing,
   access policy, node endpoint; `node/` is the node agent and must import only
   the Python standard library (it ships as a zipapp; a test enforces this).

@@ -73,6 +73,12 @@
     // scripted fade in wash_shell.js.
     root.setAttribute('data-nav', ('onpageswap' in window) ? 'vt' : 'fade');
     try {
+        // Background colour (route_theme.js MuBase): stored as ready-made variables.
+        var base = root.getAttribute('data-palette') ? null
+            : (JSON.parse(localStorage.getItem('mucli-base') || '{}'))[root.getAttribute('data-theme')];
+        if (base) Object.keys(base.vars).forEach(function (name) { root.style.setProperty(name, base.vars[name]); });
+    } catch (e) { /* default: the theme's own background */ }
+    try {
         var layout = JSON.parse(localStorage.getItem('mucli-layout') || '{}');
         if (layout && layout.sidebarOpen === false) root.setAttribute('data-sidebar', 'collapsed');
     } catch (e) { /* default: expanded */ }

@@ -447,7 +447,7 @@
 
     // ------------------------------------------------------------ embed mode (inside the shell)
     var EMBED = document.documentElement.hasAttribute('data-embed') && window.parent !== window;
-    var SHELL_PATHS = ['/', '/work', '/orchestration', '/containers', '/trace', '/jobs/trace', '/models/costs', '/settings'];
+    var SHELL_PATHS = ['/', '/work', '/notes', '/orchestration', '/containers', '/trace', '/jobs/trace', '/models/costs', '/settings'];
     function toShell(message) { try { window.parent.postMessage(message, location.origin); } catch (e) { /* detached */ } }
     function cleanHref() {
         var url = new URL(location.href);

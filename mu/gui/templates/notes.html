@@ -1,0 +1,130 @@
+{#- Notes (/notes): Markdown notes, mind maps and agent drafts (mu/notes).
+    Hash routes: #/<note id> and #draft:<note id>. -#}
+{% extends "_layout.html" %}
+{% import "macros/wash.html" as w %}
+{% block title %}Notes · μcli{% endblock %}
+{% block page_css %}
+    <link rel="stylesheet" href="/static/css/wash/patterns/notes.css">
+{% endblock %}
+{% block head_scripts %}
+    <script src="/static/vendor/marked.min.js" defer></script>
+    <script src="/static/vendor/purify.min.js" defer></script>
+    <script src="/static/js/dialogs.js" defer></script>
+    <script src="/static/js/note_mentions.js" defer></script>
+    <script src="/static/js/wash/confirm.js" defer></script>
+    <script src="/static/js/wash/diff.js" defer></script>
+    <script src="/static/vendor/notes-editor.min.js" defer></script>
+    <script src="/static/js/notes_board.js" defer></script>
+    <script src="/static/js/notes_panels.js" defer></script>
+    <script src="/static/js/notes_uploads.js" defer></script>
+    <script src="/static/js/notes_tree.js" defer></script>
+    <script src="/static/js/notes.js" defer></script>
+{% endblock %}
+{% block page_title %}Notes{% endblock %}
+{% block page_state %}<span id="notes-state"></span> <span id="notes-uploads" role="status"></span>{% endblock %}
+{% block page_actions %}
+    <button type="button" class="w-btn notes-toggle" data-variant="icon" id="notes-toggle-list" aria-controls="notes-list-pane" aria-expanded="true" aria-label="Hide the notes list" title="Hide the notes list">{{ w.icon("panel-left") }}</button>
+{% endblock %}
+{% block content %}
+<div class="w-panes notes-panes" id="notes-panes" data-layout="list-main" data-show="list">
+    <section class="w-pane" data-pane="list" id="notes-list-pane" aria-label="Notes">
+        <div class="notes-create">
+            <button type="button" class="w-btn" data-variant="primary" data-size="sm" id="notes-new">{{ w.icon("plus") }} New note</button>
+            <button type="button" class="w-btn" data-variant="icon" data-size="sm" id="notes-new-map" aria-label="New mind map" title="New mind map">{{ w.icon("git-branch") }}</button>
+            <button type="button" class="w-btn" data-variant="icon" data-size="sm" id="notes-new-folder" aria-label="New folder" title="New folder">{{ w.icon("folder-plus") }}</button>
+        </div>
+        <label class="notes-search">
+            {{ w.icon("search", size="sm") }}
+            <input type="search" id="notes-search" placeholder="Search notes" aria-label="Search notes" autocomplete="off">
+        </label>
+        <nav class="notes-list" id="notes-list" aria-label="All notes"></nav>
+        <div class="notes-foot">
+            <button type="button" class="w-btn" data-variant="ghost" data-size="sm" id="notes-archived">{{ w.icon("archive") }} Archive</button>
+            <button type="button" class="w-btn" data-variant="ghost" data-size="sm" id="notes-cleanup">Clean up files</button>
+        </div>
+    </section>
+    <section class="w-pane" data-pane="main" aria-label="Note">
+        <div class="notes-empty" id="notes-empty">
+            <div class="w-empty">
+                <div class="w-empty__art" aria-hidden="true">{{ w.icon("book-open") }}</div>
+                <h2 class="w-empty__title">Your own documentation</h2>
+                <p class="w-empty__body">Pick a note, or start one. Agents can search what you write here, and <kbd>@</kbd> attaches a note to a message.</p>
+            </div>
+        </div>
+
+        <div class="notes-doc" id="notes-doc" hidden>
+            <header class="notes-bar">
+                <button type="button" class="w-btn notes-back" data-variant="icon" id="notes-back" aria-label="All notes">{{ w.icon("arrow-left") }}</button>
+                <span class="notes-crumb" id="notes-crumb"></span>
+                <span class="notes-status" id="notes-status" role="status"></span>
+                <div class="w-segmented" data-size="sm" role="group" aria-label="View" id="notes-mode">
+                    <button type="button" class="w-segmented__option" id="notes-page-tab" aria-pressed="true">Page</button>
+                    <button type="button" class="w-segmented__option" id="notes-source-tab" aria-pressed="false">Markdown</button>
+                </div>
+                <button type="button" class="w-btn" data-variant="ghost" data-size="sm" id="notes-tidy" title="Rewrite the whole page in one consistent Markdown style" hidden>Tidy</button>
+                <button type="button" class="w-btn" data-variant="ghost" data-size="sm" id="notes-comments">Comments</button>
+                <button type="button" class="w-btn" data-variant="ghost" data-size="sm" id="notes-history">History</button>
+                <button type="button" class="w-btn" data-variant="ghost" data-size="sm" id="notes-copy">{{ w.icon("copy") }} Copy reference</button>
+                <button type="button" class="w-btn" data-variant="icon" data-size="sm" id="notes-archive" aria-label="Archive note" title="Archive note">{{ w.icon("archive") }}</button>
+                <button type="button" class="w-btn" data-variant="icon" data-size="sm" id="notes-delete" aria-label="Delete note" title="Delete note">{{ w.icon("trash-2") }}</button>
+            </header>
+            <div class="notes-page" id="notes-page">
+                <input class="notes-title" id="notes-name" aria-label="Name (use / for folders)" title="Use / to put it in a folder" autocomplete="off" spellcheck="false">
+                <div class="notes-body" id="notes-body">
+                    <div class="mu-tools" role="toolbar" aria-label="Formatting" id="notes-tools"></div>
+                    <div class="notes-rich" id="notes-rich"></div>
+                    <textarea class="notes-editor" id="notes-source" data-note-links aria-label="Markdown" placeholder="Markdown. Link another note with [[name]]." hidden></textarea>
+                </div>
+                <div class="notes-map" id="notes-map" hidden>
+                    <div class="notes-map__view" data-board-view tabindex="0" aria-label="Whiteboard. Double-click to add or edit, drag to pan, Shift-drag to select, Tab adds a connected card.">
+                        <div class="notes-map__world" data-board-world>
+                            <svg class="notes-map__edges" data-board-edges aria-hidden="true"></svg>
+                        </div>
+                        <div class="board-marquee" data-board-marquee hidden></div>
+                    </div>
+                    <input type="file" multiple hidden>
+                    <div class="notes-map__tools" role="toolbar" aria-label="Whiteboard">
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="add" title="Add a card" aria-label="Add a card">{{ w.icon("plus") }} Card</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="media" title="Add images, video or files" aria-label="Add images, video or files">Media</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="frame" title="Frame the selection" aria-label="Frame the selection">Frame</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="branch" title="Add a connected card (Tab)" aria-label="Add a connected card (Tab)">{{ w.icon("git-branch") }} Branch</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="remove" title="Delete selection" aria-label="Delete selection">{{ w.icon("trash-2") }}</button>
+                        <span class="board-swatches" data-board="colors" hidden></span>
+                        <span class="notes-map__rule" aria-hidden="true"></span>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="undo" title="Undo" aria-label="Undo">&#8630;</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="redo" title="Redo" aria-label="Redo">&#8631;</button>
+                        <span class="notes-map__rule" aria-hidden="true"></span>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="zoom-out" title="Zoom out" aria-label="Zoom out">&minus;</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="zoom-reset" title="Actual size" aria-label="Actual size">100%</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+                        <button type="button" class="w-btn" data-variant="ghost" data-size="sm" data-board="fit" title="Fit everything" aria-label="Fit everything">Fit</button>
+                    </div>
+                </div>
+                <footer class="notes-links" id="notes-links"></footer>
+            </div>
+        </div>
+
+        <div class="notes-doc" id="notes-draft" hidden>
+            <header class="notes-bar">
+                <button type="button" class="w-btn notes-back" data-variant="icon" id="draft-back" aria-label="All notes">{{ w.icon("arrow-left") }}</button>
+                <span class="notes-crumb" id="draft-crumb"></span>
+                <span class="notes-status"></span>
+                <div class="w-segmented" data-size="sm" role="group" aria-label="Draft view" id="draft-mode">
+                    <button type="button" class="w-segmented__option" id="draft-diff-tab" aria-pressed="true">Changes</button>
+                    <button type="button" class="w-segmented__option" id="draft-preview-tab" aria-pressed="false">Preview</button>
+                </div>
+                <button type="button" class="w-btn" data-variant="ghost" data-size="sm" id="draft-discard">Discard</button>
+                <button type="button" class="w-btn" data-variant="primary" data-size="sm" id="draft-approve">{{ w.icon("check") }} Approve</button>
+            </header>
+            <div class="notes-page">
+                <h2 class="notes-title" id="draft-title"></h2>
+                <p class="notes-summary" id="draft-summary"></p>
+                <div class="notes-scroll">
+                    <div id="draft-diff"></div>
+                    <div class="notes-preview w-markdown" id="draft-preview" hidden></div>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+{% endblock %}

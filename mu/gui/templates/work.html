@@ -412,7 +412,7 @@
                 </label>
                 <label class="w-field work-field work-field-wide">
                     <span class="w-field__label">Description</span>
-                    <textarea class="w-textarea" id="job-description" rows="4" placeholder="What should change, and what constraints matter?"></textarea>
+                    <textarea class="w-textarea" id="job-description" data-note-mentions rows="4" placeholder="What should change, and what constraints matter?"></textarea>
                 </label>
                 <label class="w-field work-field work-field-wide">
                     <span class="w-field__label">Acceptance criteria</span>
@@ -476,6 +476,7 @@
 
 {% block body_end %}
 <script src="/static/js/dialogs.js"></script>
+<script src="/static/js/note_mentions.js"></script>
 <script src="/static/js/work/ui.js"></script>
 <script src="/static/js/work/plan_editor.js"></script>
 <script src="/static/js/work/environments.js"></script>

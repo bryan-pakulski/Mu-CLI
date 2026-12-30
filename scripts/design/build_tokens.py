@@ -183,7 +183,7 @@ def _palette_block(name: str, mode: str) -> list[str]:
 
 def _destination_css() -> str:
     """The shell's per-destination accent and ambient scene: [data-mode] sets --mu-accent(-ink/-wash)
-    and --mu-ambient-art / --mu-ambient-tint (shell.css animates and paints them)."""
+    and --mu-ambient-art (shell.css animates and paints them)."""
     out = []
     dest = destinations()
     default = dest.get("insights") or next(iter(dest.values()))
@@ -192,8 +192,7 @@ def _destination_css() -> str:
         return (f"  --mu-accent: {_pick('pigment', f'var(--wash-{pig}-pigment)')};\n"
                 f"  --mu-accent-ink: {_pick('ink', f'var(--wash-{pig}-ink)')};\n"
                 f"  --mu-accent-wash: {_pick('wash', f'var(--wash-{pig}-wash)')};\n"
-                f"  --mu-ambient-art: var(--wash-art-scene-{scene});\n"
-                f"  --mu-ambient-tint: var(--wash-{pig}-wash);\n")
+                f"  --mu-ambient-art: var(--wash-art-scene-{scene});\n")
     out.append(":root {\n" + block(default) + "}\n")
     for name, spec in dest.items():
         out.append(f'[data-mode="{name}"] {{\n' + block(spec) + "}\n")
@@ -219,7 +218,7 @@ def _scenery_css() -> str:
             f"  --mu-accent-ink: {_pick('ink', f'var(--wash-{pig}-ink)')};\n"
             f"  --mu-accent-wash: {_pick('wash', f'var(--wash-{pig}-wash)')};\n"
             f"  --mu-ambient-art: var(--wash-art-scene-{pack});\n"
-            f"  --mu-ambient-tint: var(--wash-{pig}-wash);\n}}\n"
+            f"}}\n"
             f"{root} {{\n  --wash-art-hero: {hero('chat')};\n  --wash-art-work: {hero('work')};\n"
             f"  --wash-art-env: {hero('environments')};\n"
             + (f"  --mu-clear-scale: {spec['leaf_clear']};\n" if spec.get("leaf_clear") else "") + "}\n"

@@ -24,6 +24,8 @@ from .hooks import HookContext, HookRegistry, HookResult, default_registry
 # Git operations are no longer wrapped as standalone tools — the model
 # uses `bash` for git, so blocking `bash` covers them.
 WRITE_TOOLS: Set[str] = {
+    "notes_draft",
+    "notes_comment",
     "write_file",
     "apply_diff",
     "search_and_replace_file",

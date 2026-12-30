@@ -7,9 +7,9 @@ import { TAB_ROUTES } from '../../src/navigation/nav';
 import { destinationArt } from '../../src/ui/Glass';
 
 it('has the five destinations in the web rail order', () => {
-  expect(TABS.map(t => t.name)).toEqual(['Chat', 'Work', 'Orchestration', 'Environments', 'Insights']);
+  expect(TABS.map(t => t.name)).toEqual(['Chat', 'Work', 'Notes', 'Orchestration', 'Environments', 'Insights']);
   expect(TAB_DESTINATION).toEqual({
-    Chat: 'chat', Work: 'work', Orchestration: 'orchestration', Environments: 'environments', Insights: 'insights',
+    Chat: 'chat', Work: 'work', Notes: 'chat', Orchestration: 'orchestration', Environments: 'environments', Insights: 'insights',
   });
   expect([...TAB_ROUTES].sort()).toEqual(TABS.map(t => t.name).sort());
   expect(destinationArt(TAB_DESTINATION.Environments)).toBe('meadow');

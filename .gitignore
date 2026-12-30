@@ -23,3 +23,6 @@ mucli-node.pyz
 *.aab.*
 output-metadata.json
 kotlin-tooling-metadata.json
+
+# Notes editor build dependencies
+scripts/notes_editor/node_modules/

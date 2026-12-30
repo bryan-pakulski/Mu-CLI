@@ -389,6 +389,11 @@ def _load_builtin_tools() -> None:
             "mu.tools: failed to load orchestration tool package: %s", exc
         )
     try:
+        from mu.notes import tools as _note_tools  # noqa: F401 — registers notes_search/read/draft
+    except Exception as exc:  # pragma: no cover — defensive
+        import logging
+        logging.getLogger("mucli").warning("mu.tools: failed to load notes tools: %s", exc)
+    try:
         from . import trace as _trace_tools  # noqa: F401 — registers list_traces/trace_summary/trace_series/trace_iteration
     except Exception as exc:  # pragma: no cover — defensive
         import logging

@@ -16,6 +16,7 @@ import { inlineMediaKind, type ArtifactDescriptor } from '../api/artifacts';
 import type { AttachmentDescriptor } from '../api/attachments';
 import type { ToolCallView } from '../ui/ToolCard';
 import type { TurnReceipt } from '../api/modeState';
+import { typedText } from '../api/typedText';
 
 const SESSION_POLL_MS = 5000;
 // Initial window size — the latest N turns to load on session open.
@@ -136,7 +137,8 @@ export function historyToMessages(turns: SessionHistoryTurn[]): ChatMessage[] {
     const pendingAttachments: AttachmentDescriptor[] = [];
     let partIndex = 0;
     const flushText = () => {
-      const text = pendingText.join('\n\n').trim();
+      const joined = pendingText.join('\n\n').trim();
+      const text = messageRole === 'user' ? typedText(joined) : joined;
       pendingText = [];
       if (!messageRole || !text) return;
       messages.push({
@@ -819,6 +821,7 @@ export function useChatSession(activeSessionName: string | null) {
   }, []);
 
   const appendUserMessage = useCallback((text: string, origin: 'local' | 'stream', attachments: AttachmentDescriptor[] = []) => {
+    text = typedText(text);
     setMessages(current => {
       const last = current[current.length - 1];
       if (origin === 'stream' && last?.role === 'user' && last.text === text && last.origin === 'local') {
@@ -1230,7 +1233,7 @@ export function useChatSession(activeSessionName: string | null) {
 
     if (kind === 'interim_queued') {
       const item = event.item as InterimItem | undefined;
-      if (item?.id) setQueued(current => (current.some(q => q.id === item.id) ? current : [...current, { id: item.id, text: String(item.text || '') }]));
+      if (item?.id) setQueued(current => (current.some(q => q.id === item.id) ? current : [...current, { id: item.id, text: typedText(String(item.text || '')) }]));
       return;
     }
     if (kind === 'interim_delivered') {
@@ -1736,7 +1739,7 @@ export function useChatSession(activeSessionName: string | null) {
         const response = await chatApi.send(trimmed, activeSessionName);
         if (response.queued && response.interim) {
           const item = response.interim;
-          setQueued(current => (current.some(q => q.id === item.id) ? current : [...current, { id: item.id, text: item.text }]));
+          setQueued(current => (current.some(q => q.id === item.id) ? current : [...current, { id: item.id, text: typedText(item.text) }]));
         } else if (response.accepted) {
           appendUserMessage(trimmed, 'local');
         }
@@ -1830,7 +1833,7 @@ export function useChatSession(activeSessionName: string | null) {
     setQueued([]);
     if (!activeSessionName) return;
     chatApi.listInterim(activeSessionName)
-      .then(res => setQueued((res.items || []).map(item => ({ id: item.id, text: item.text }))))
+      .then(res => setQueued((res.items || []).map(item => ({ id: item.id, text: typedText(item.text) }))))
       .catch(() => undefined);
   }, [activeSessionName]);
 

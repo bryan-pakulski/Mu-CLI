@@ -32,6 +32,7 @@ import { draftsFromDefaults, stageAgentsPayload, stageModelsPayload, type StageA
 import { StageAgentsField, useAgentsStatus, type StageModelDefaults } from './JobAgents';
 import { spacing, touchTarget } from '../theme/tokens';
 import { Banner, Button, CheckRow, Field, IconButton, Pressable, Segmented, Select, Sheet, Text, TextField } from '../ui';
+import { NoteMentions } from './NoteMentions';
 
 export type SourceKind = 'folder' | 'repository' | 'session';
 type ExtraSourceDraft = { key: string; kind: SourceKind; value: string };
@@ -354,6 +355,7 @@ export function NewJobSheet({ visible, sessionName, onClose, onCreated }: NewJob
       </View>
       {!ticket ? (
         <>
+          <NoteMentions value={description} onChangeText={setDescription} />
           <SheetField label="Description" value={description} onChangeText={setDescription} placeholder="What should change?" multiline />
           <SheetField label="Acceptance criteria" value={acceptance} onChangeText={setAcceptance} placeholder="One per line (optional: the planner proposes them)" multiline />
           <SheetField label="Validation commands" value={validation} onChangeText={setValidation} placeholder={'pytest tests/auth\nnpm run typecheck'} multiline />

@@ -15,6 +15,8 @@ from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+
+from mu.notes import expand_references
 from sse_starlette.sse import EventSourceResponse
 
 from mu.gui.async_utils import run_sync_responsive
@@ -365,7 +367,7 @@ async def send_message(request: Request, payload: Dict[str, Any]):
     )
     from .workspace_code import expand_commit_refs
 
-    agent_text = await run_sync_responsive(expand_commit_refs, session, text)
+    agent_text = expand_references(await run_sync_responsive(expand_commit_refs, session, text))
     return await launch_turn(request.app, session, agent_text, attachments=attachments)
 
 
@@ -563,7 +565,7 @@ async def _queue_interim(request: Request, session, name: str, text: str, attach
             status_code=409,
             detail="Attachments can't join a running turn. Send them when the turn ends.",
         )
-    agent_text = await run_sync_responsive(expand_commit_refs, session, text)
+    agent_text = expand_references(await run_sync_responsive(expand_commit_refs, session, text))
     try:
         item = inbox_for(session).queue(agent_text)
     except ValueError as exc:

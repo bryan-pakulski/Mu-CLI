@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
+from mu.notes import expand_references
 from mu.jobs import AttentionReason, JobService, JobStateError, JobStatus
 from mu.jobs.board import build_job_board
 from mu.jobs.diagnostics import build_job_diagnostics
@@ -223,6 +224,8 @@ async def create_job(request: Request, payload: Dict[str, Any]):
         # ``source`` (session / repository / folder) first: it may name the session whose
         # defaults apply below. ``attachments`` are stored by create_from_payload.
         resolved = await run_in_threadpool(lambda: apply_repository(apply_source(payload)))
+        if resolved.get("description"):
+            resolved["description"] = expand_references(str(resolved["description"]))
         job = service.create_from_payload(_with_session_defaults(request, resolved))
     except HTTPException:
         raise

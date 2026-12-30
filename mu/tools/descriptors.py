@@ -274,6 +274,7 @@ OPTIONAL_TOOL_PHASES: dict[str, str] = {
     "browser": "headless-Chromium page snapshot + HTML self-review",
     "codex": "best_of_codex parallel read-only proposals",
     "orchestration": "fleet orch_* tools (auto-on in orchestration sessions; unavailable elsewhere)",
+    "notes": "search, read, fetch files, history, comment and draft over the user's own notes (auto-on once they have notes)",
     "fleet": "read-only fleet_overview / fleet_results (auto-on once orchestration is set up on this machine)",
 }
 
@@ -298,6 +299,13 @@ def infer_contextual_tool_phases(session) -> list[str]:
                 phases.append("fleet")
         except Exception:  # noqa: BLE001 — never block prompt assembly
             pass
+    # Note tools once the operator has notes (never inside a container, which has none).
+    try:
+        from mu import notes
+        if notes.root().is_dir():
+            phases.append("notes")
+    except Exception:  # noqa: BLE001 — never block prompt assembly
+        pass
     try:
         coordinator = getattr(session, "thread_coordinator", None)
         meta = getattr(session, "thread_meta", None)

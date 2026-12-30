@@ -318,8 +318,9 @@ export function useAmbientOverride(art: AmbientArt | null) {
 
 /** One fixed, full-bleed image (or flat canvas). Never per row. */
 export function AmbientLayer({ art, page = null, testID = 'ambient-wash', opacity }: { art: AmbientArt; page?: DestinationName | null; testID?: string; opacity?: Animated.Value }) {
-  const { colors, name, reduceDecoration, palette } = useTheme();
-  if (reduceDecoration || palette) {
+  const { colors, name, reduceDecoration, palette, scenery } = useTheme();
+  // Only a scenery pack paints a picture; Classic is the flat canvas.
+  if (reduceDecoration || palette || !scenery) {
     return <View testID={`${testID}-flat`} pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: colors.canvas }]} />;
   }
   return (

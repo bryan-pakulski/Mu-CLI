@@ -21,6 +21,7 @@ import {
 import { Banner, Button, CheckRow, CountBadge, Empty, Markdown, Meter, Panel, Pill, Pre, Pressable, ResultBar, Row, Rows, Segmented, Sparkline, StatusIcon, StatusPill, Text, TextField } from '../ui';
 import { ArtifactBrowser, EvidenceList } from '../ui/ArtifactViewer';
 import { useGlass } from '../ui/Glass';
+import { NoteMentions } from './NoteMentions';
 
 type Invoke = (idOrAction: string | JobAction, extra?: Record<string, unknown>) => void;
 
@@ -91,6 +92,7 @@ export function SessionTab({ job, invoke, busy }: { job: JobVM; invoke: Invoke; 
       {msg?.enabled ? (
         <View style={styles.composer}>
           <View style={styles.flex}>
+            <NoteMentions value={text} onChangeText={setText} />
             <TextField accessibilityLabel="Message the agent" placeholder="Message the agent…" value={text} onChangeText={setText} multiline style={styles.composerField} />
           </View>
           <Button primary label="Send" disabled={busy || !text.trim()} onPress={() => { invoke('message', { text: text.trim() }); setText(''); }} testID="job-send-message" />

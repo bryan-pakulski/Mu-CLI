@@ -1,6 +1,6 @@
 // Navigation types (documentation/plans/mobile_parity.md §3).
 //
-// Six tabs, the web's destinations: Chat · Work · Orchestration · Environments · Insights · More.
+// The web's destinations: Chat · Work · Notes · Orchestration · Environments · Insights · More.
 // Each destination owns one route module (routes/<destination>.tsx) with its tab, its stack screens
 // and its param types; RootStackParamList is their intersection.
 
@@ -20,6 +20,7 @@ export type TabParamList = {
   Work: { tab?: string } | undefined;
   Orchestration: { tab?: string } | undefined;
   Environments: undefined;
+  Notes: undefined;
   Insights: { tab?: 'runs' | 'jobs' | 'costs' } | undefined;
 };
 

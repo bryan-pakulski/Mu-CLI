@@ -44,7 +44,7 @@
 {%- set embed = mu_is_embed(request) if (request is defined and mu_is_embed is defined) else false -%}
 {%- set mu_mode = (mu_destinations.get(request.url.path, ("", ""))[1] if (request is defined and mu_destinations is defined) else "") -%}
 <!DOCTYPE html>
-<html lang="en"{% if embed %} data-embed{% endif %}{% if mu_mode %} data-mode="{{ mu_mode }}"{% endif %}>
+<html lang="en"{% if embed %} data-embed{% if request.query_params.get('app') == '1' %} data-app{% endif %}{% endif %}{% if mu_mode %} data-mode="{{ mu_mode }}"{% endif %}>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="{% block viewport %}width=device-width, initial-scale=1, viewport-fit=cover{% endblock %}">

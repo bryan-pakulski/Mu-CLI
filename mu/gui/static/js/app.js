@@ -556,6 +556,7 @@ document.addEventListener("alpine:init", () => {
         // ---------- user + assistant turns ---------------------------
 
         addUser(text, name, attachments = []) {
+            text = typedText(text);
             const slot = this._slot(name);
             const previous = this._lastTurn(slot);
             const incomingIds = (attachments || []).map(item => item.attachment_id).join(",");
@@ -1580,8 +1581,8 @@ document.addEventListener("alpine:init", () => {
                         rebuiltTurns.push({
                             id: `h-${turn.index}-${stablePartIndex}`,
                             role: turn.role,
-                            text: part.text,
-                            html: renderMarkdown(part.text),
+                            text: turn.role === "user" ? typedText(part.text) : part.text,
+                            html: renderMarkdown(turn.role === "user" ? typedText(part.text) : part.text),
                             streaming: false,
                             attachments: [],
                             historyIndex: turn.index,
@@ -1844,7 +1845,7 @@ document.addEventListener("alpine:init", () => {
         },
         _addQueued(slot, item) {
             if (!item || !item.id || slot.queued.some(q => q.id === item.id)) return;
-            slot.queued.push({ id: item.id, text: String(item.text || "") });
+            slot.queued.push({ id: item.id, text: typedText(item.text) });
         },
         // Delivered interim messages become ordinary user messages in the transcript.
         _interimDelivered(name, items) {
@@ -6948,6 +6949,10 @@ function renderMarkdownBlock(text) { return renderMarkdown(text); }
 // Inline-only render: no <p> wrapper, no block elements. Used for
 // option labels where backtick `code` should render but we don't want
 // paragraph layout.
+function typedText(text) {
+    return String(text || "").split("\n\n<attached-notes>\n")[0];
+}
+
 function renderMarkdownInline(text) {
     if (typeof marked === "undefined") return escapeHtml(text);
     try {

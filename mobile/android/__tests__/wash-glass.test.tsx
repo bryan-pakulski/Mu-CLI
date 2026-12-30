@@ -225,13 +225,14 @@ describe('ambient wash (G§6.2)', () => {
     expect(destinationArt('environments')).toBe('meadow');
   });
 
-  it('renders one fixed ambient image behind the app', async () => {
+  it('is a flat colour until a scenery pack is chosen', async () => {
     const ui = render(
       <ThemeProvider statusBar={false}>
         <AmbientBackground><></></AmbientBackground>
       </ThemeProvider>,
     );
-    expect(ui.getAllByTestId('ambient-wash', { includeHiddenElements: true })).toHaveLength(1);
+    expect(ui.getAllByTestId('ambient-wash-flat', { includeHiddenElements: true })).toHaveLength(1);
+    expect(ui.queryByTestId('ambient-wash', { includeHiddenElements: true })).toBeNull();
     await act(async () => undefined);
   });
 });

@@ -46,6 +46,8 @@ export type ComposerProps = {
   attachments?: Array<{ id: string; name: string }>;
   onAttach?: () => void;
   onRemoveAttachment?: (id: string) => void;
+  /** Shown directly above the text box (the note picker). */
+  above?: React.ReactNode;
   slash?: { visible: boolean; items: ComposerSlashItem[]; selectedIdx: number; onSelect: (item: ComposerSlashItem) => void };
   foot?: ComposerFoot;
   /** Speech to text: given the recording's file URI, resolve to its text. Omit to hide the mic. */
@@ -109,7 +111,7 @@ export function useMic(transcribe: ComposerProps['transcribe'], onText: (text: s
 
 export function Composer({
   value, onChangeText, onSend, onStop, busy, placeholder = 'Ask μcli anything…', attachments = [], onAttach, onRemoveAttachment,
-  slash, foot, transcribe, hint, disabled, testID = 'composer',
+  slash, foot, transcribe, hint, disabled, above, testID = 'composer',
 }: ComposerProps) {
   const { colors, textScale } = useTheme();
   const glass = useGlass();
@@ -148,6 +150,8 @@ export function Composer({
           ))}
         </ScrollView>
       ) : null}
+
+      {above}
 
       <View style={[glass.style(1), styles.form, {
         borderColor: planOn ? colors.plan.pigment : colors.hairline,

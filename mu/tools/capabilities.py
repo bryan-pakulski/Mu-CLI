@@ -15,12 +15,17 @@ VALID_SESSION_TYPES = frozenset({"chat", "workspace", "container", "orchestratio
 # what the managed fleet reported. They never mutate and need an existing orchestration store.
 FLEET_TOOLS = frozenset({"fleet_overview", "fleet_results"})
 
+# The operator's notes (mu/notes/tools.py): search, read, and draft for approval.
+NOTE_TOOLS = frozenset({"notes_search", "notes_read", "notes_files", "notes_history",
+                        "notes_comment", "notes_draft"})
+
 # Keep conversational sessions useful without exposing host filesystem/process
 # capabilities.  Artifact tools are safe because they write only to the
 # session-owned registry directory.
 CHAT_TOOLS = frozenset(
     {
         *FLEET_TOOLS,
+        *NOTE_TOOLS,
         "web_search",
         "url_grounding",
         "research_fetch",
@@ -68,6 +73,7 @@ ORCHESTRATION_PREFIX = "orch_"
 ORCHESTRATION_TOOLS = frozenset(
     {
         *FLEET_TOOLS,
+        *NOTE_TOOLS,
         "orch_catalog_search",
         "orch_tool_describe",
         "orch_nodes_list",

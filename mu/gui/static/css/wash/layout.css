@@ -100,7 +100,6 @@
     overflow-x: hidden;
     overflow-y: auto;
     container: w-sidebar / inline-size;
-    background: linear-gradient(90deg, var(--w-rail-veil) 70%, transparent);
 }
 .w-sidebar__mark {
     align-self: flex-start;

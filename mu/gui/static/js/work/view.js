@@ -1338,7 +1338,7 @@
                     ${status && live ? `<span class="work-meta work-mono work-ellipsis work-runtime-status" title="${esc(stripAnsi(status.payload?.payload?.text))}">› ${esc(stripAnsi(status.payload?.payload?.text))}</span>` : ''}
                     <span class="work-spacer"></span><span class="work-meta">${items.length} items</span></div>
                 <div class="work-transcript" role="log" aria-label="Agent session" tabindex="0">${items.length ? items.map(item).join('') : '<p class="work-empty-line">No session output yet.</p>'}</div>
-                ${msg?.enabled ? `<form class="work-msg-box" data-message-form><label for="work-agent-msg" class="w-sr-only">Message the agent</label><textarea class="w-textarea" id="work-agent-msg" data-message rows="2" placeholder="Message the agent… (Enter to send, Shift+Enter for a new line)">${esc(draft)}</textarea>
+                ${msg?.enabled ? `<form class="work-msg-box" data-message-form><label for="work-agent-msg" class="w-sr-only">Message the agent</label><textarea class="w-textarea" id="work-agent-msg" data-note-mentions data-message rows="2" placeholder="Message the agent… (Enter to send, Shift+Enter for a new line)">${esc(draft)}</textarea>
                     <button type="submit" class="w-btn" data-variant="primary" data-send-message>${icon('send')}<span>Send</span></button></form>`
                     : `<p class="work-meta">Messaging unavailable${msg?.reason ? `: ${esc(msg.reason)}` : ''}.</p>`}</div>`;
             panel.querySelectorAll('[data-session-stage]').forEach(b => { b.onclick = () => { sessionStage = b.dataset.sessionStage; renderPart('session', true); }; });

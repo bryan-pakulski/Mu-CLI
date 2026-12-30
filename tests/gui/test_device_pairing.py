@@ -305,3 +305,15 @@ def test_the_lockout_reaches_the_browser_as_retry_after(app):
     assert r.status_code == 429 and int(r.headers["retry-after"]) >= int(dev.LOCKOUT_BASE_S)
     page = browser.get("/", headers={"Accept": "text/html"})
     assert 'data-locked-for="0"' not in page.text                      # the page opens counting down
+
+
+def test_the_app_web_view_turns_its_token_into_the_device_cookie(app):
+    token = _pair(app)
+    view = TestClient(app, base_url="http://10.0.0.5", client=("10.0.0.7", 50000))
+    assert view.get("/api/devices/app-session", follow_redirects=False).status_code == 401
+    opened = view.get("/api/devices/app-session", headers={"Authorization": f"Bearer {token}"},
+                      follow_redirects=False)
+    assert opened.status_code == 303 and opened.headers["location"] == "/notes?embed=1&app=1"
+    assert "HttpOnly" in opened.headers["set-cookie"] and "SameSite=Strict" in opened.headers["set-cookie"]
+    # The page's own requests carry only the cookie.
+    assert view.get("/api/notes").status_code == 200

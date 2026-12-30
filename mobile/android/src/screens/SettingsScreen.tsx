@@ -17,6 +17,7 @@ import { TEXT_SCALE_RANGE, useTheme, type ThemePreference } from '../theme/Theme
 import { ACCENTS, PALETTES, SCENERY, accentLabel, accentTone, paletteLabel, paletteNote, radii, sceneryAccent, sceneryLabel, sceneryNote, spacing, washColors, type AccentName, type PaletteName, type SceneryName } from '../theme/tokens';
 import { Button, PageHeader, Pressable, Row, Rows, Segmented, Slider, SwitchRow, Text } from '../ui';
 import { washArt } from '../ui/WashBackground';
+import { BaseColorField } from '../components/BaseColorField';
 
 const GLASS_STOPS = [0, 20, 40, 60, 80, 100].map(v => ({ value: String(v), label: v === 0 ? 'Off' : `${v}%` }));
 // Text size stops from tokens.json density.text_scale (85–120 in steps of 5).
@@ -27,7 +28,7 @@ for (let v = TEXT_SCALE_RANGE.min; v <= TEXT_SCALE_RANGE.max; v += TEXT_SCALE_RA
 
 export function SettingsScreen() {
   const navigation = useNavigation<any>();
-  const { colors, preference, setPreference, reduceDecoration, setReduceDecoration, palette, setPalette, sceneryChoice, setScenery, accentChoice, setAccent, glass, setGlass, textScale, setTextScale } = useTheme();
+  const { colors, preference, setPreference, reduceDecoration, setReduceDecoration, palette, setPalette, sceneryChoice, setScenery, accentChoice, setAccent, glass, setGlass, textScale, setTextScale, baseColors, setBaseColor } = useTheme();
   const { baseUrl, isConnected, pairingRequired } = useConnectionStore();
   const [me, setMe] = useState<PairedDevice | null>(null);
   const [sandbox, setSandbox] = useState<SandboxHealth | null>(null);
@@ -135,6 +136,12 @@ export function SettingsScreen() {
               ))}
             </View>
           </View>
+          {palette == null ? (
+            <>
+              <BaseColorField side="paper" label="Light background" value={baseColors.paper} onChange={setBaseColor} />
+              <BaseColorField side="dusk" label="Dark background" value={baseColors.dusk} onChange={setBaseColor} />
+            </>
+          ) : null}
           {palette == null ? (
             <View style={styles.setting} testID="glass-setting">
               <Text variant="label">Glass</Text>

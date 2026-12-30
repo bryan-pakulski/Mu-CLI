@@ -53,6 +53,7 @@ from .routers import (
     research as research_router,
     security as security_router,
     sessions,
+    notes as notes_router,
     skills as skills_router,
     system_prompts as system_prompts_router,
     teacher as teacher_router,
@@ -61,6 +62,7 @@ from .routers import (
 )
 from .watcher import SessionWatcher
 from .web_ui import WebUI
+from mu import notes
 from mu.container import ContainerSupervisor
 from mu.design import load_vocabulary, state_style
 from mu.jobs import get_default_job_service
@@ -250,6 +252,9 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
     app.include_router(memories_router.router, prefix="/api/v1", tags=["memory-ledger"])
     app.include_router(files_router.router, prefix="/api/files", tags=["files"])
     app.include_router(workspace_code_router.router, prefix="/api/code", tags=["workspace"])
+    # Agents may draft into an empty corpus; containers never run the GUI, so never get the folder.
+    notes.root().mkdir(parents=True, exist_ok=True)
+    app.include_router(notes_router.router, prefix="/api/notes", tags=["notes"])
     app.include_router(skills_router.router, prefix="/api/skills", tags=["skills"])
     app.include_router(audio_router.router, prefix="/api/audio", tags=["audio"])
     traces_router._install_trace_gzip(app)
@@ -319,6 +324,10 @@ def create_app(*, args: Any, build_session_fn: Callable, port: int = 30311) -> F
             "session_active": bool(session_name),
             "nav_active": "work",
         })
+
+    @app.get("/notes", response_class=HTMLResponse)
+    async def notes_page(request: Request):
+        return templates.TemplateResponse(request, "notes.html", {"nav_active": "notes"})
 
     @app.get("/healthz")
     async def healthz():

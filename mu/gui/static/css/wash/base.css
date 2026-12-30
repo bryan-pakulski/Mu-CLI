@@ -1003,6 +1003,7 @@ h1, h2, h3 { color: var(--wash-plum); }
 [data-ambient="dawn"] { --w-ambient: var(--wash-art-ambient-dawn); --w-ambient-sm: var(--w-ambient-dawn-sm); }
 [data-ambient="lagoon"] { --w-ambient: var(--wash-art-ambient-lagoon); --w-ambient-sm: var(--w-ambient-lagoon-sm); }
 [data-ambient="meadow"] { --w-ambient: var(--wash-art-ambient-meadow); --w-ambient-sm: var(--w-ambient-meadow-sm); }
+:root:not([data-scenery]) body[data-ambient] { --w-ambient: none; --w-ambient-sm: none; }
 body[data-ambient]::before {
     content: "";
     position: fixed;

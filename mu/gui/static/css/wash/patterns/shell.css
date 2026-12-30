@@ -113,15 +113,13 @@
     position: absolute;
     inset: 0;
     opacity: 0;
-    background:
-        radial-gradient(ellipse 60% 70% at 0% 0%, color-mix(in srgb, var(--mu-layer-tint) 70%, transparent), transparent 70%),
-        var(--mu-layer-art) center / cover no-repeat;
+    background: var(--mu-layer-art, none) center / cover no-repeat;
     transition: opacity var(--mu-fade) var(--wash-ease-bleed);
 }
 .mu-ambient__layer[data-on] { opacity: 1; }
-.mu-ambient__layer[data-mode] { --mu-layer-art: var(--mu-ambient-art); --mu-layer-tint: var(--mu-ambient-tint); }
-:root[data-decoration="reduced"] .mu-ambient__layer { background: var(--mu-layer-tint, var(--wash-canvas)); }
-@media (prefers-reduced-transparency: reduce) { .mu-ambient__layer { background: var(--mu-layer-tint, var(--wash-canvas)); } }
+:root[data-scenery] .mu-ambient__layer[data-mode] { --mu-layer-art: var(--mu-ambient-art); }
+:root[data-decoration="reduced"] .mu-ambient__layer { background: var(--wash-canvas); }
+@media (prefers-reduced-transparency: reduce) { .mu-ambient__layer { background: var(--wash-canvas); } }
 @media (prefers-reduced-motion: reduce) {
     :root { --mu-fade: 0ms; }
 }

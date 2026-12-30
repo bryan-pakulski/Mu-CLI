@@ -94,7 +94,7 @@ the *leaf*.
 
 | Material | What it is | Used for |
 |---|---|---|
-| **Wash** | The ambient watercolour, full bleed and fixed. It softens to about 85% paper under the rail. | The ground. The rail sits directly on it. |
+| **Wash** | A flat ground the user can recolour (Settings → Appearance), or a scenery pack’s watercolour, full bleed and fixed. | The ground. The rail sits directly on it. |
 | **Leaf** | One glass sheet, `radius-xl`, with a 16px margin to the window on the top, right and bottom. | Everything you read: the page. |
 | **Float** | `glass-strong` at elevation 2–3. | Things that come and go above the leaf: composer, menus, popovers, the detail sheet, dialogs, toasts, the command palette. |
 
@@ -762,7 +762,7 @@ an application with side-by-side views, flat surfaces and one persistent frame.
 
 - Surfaces are flat paper: solid fills, hairline edges, no blur, no shadow on planes.
   Floats (menus, sheets, dialogs) keep one soft elevation.
-- The watercolour lives only around the leaf, as the **mode's accent**. Every destination
+- The ground around the leaf is flat unless a scenery pack is chosen. Every destination
   is a mode with a pigment: Chat apricot, Work sky, Orchestration lilac, Environments
   meadow, Insights lagoon, Settings plum. The accent marks the active rail item and the
   active tab.

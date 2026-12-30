@@ -26,6 +26,7 @@ import { useNotificationTaps } from './notifications';
 import type { RootStackParamList, ScreenSpec, TabParamList, TabSpec } from './types';
 import { chatScreens, chatTab } from './routes/chat';
 import { workScreens, workTab } from './routes/work';
+import { notesTab } from './routes/notes';
 import { orchestrationScreens, orchestrationTab } from './routes/orchestration';
 import { environmentsScreens, environmentsTab } from './routes/environments';
 import { insightsScreens, insightsTab } from './routes/insights';
@@ -34,7 +35,7 @@ import { moreScreens } from './routes/more';
 export type { RootStackParamList, TabParamList } from './types';
 export { navigateTo, TAB_ROUTES } from './nav';
 
-export const TABS: TabSpec[] = [chatTab, workTab, orchestrationTab, environmentsTab, insightsTab];
+export const TABS: TabSpec[] = [chatTab, workTab, notesTab, orchestrationTab, environmentsTab, insightsTab];
 export const SCREENS: ScreenSpec[] = [...chatScreens, ...workScreens, ...orchestrationScreens, ...environmentsScreens, ...insightsScreens, ...moreScreens];
 export const TAB_DESTINATION: Record<string, DestinationName> = Object.fromEntries(TABS.map(t => [t.name, t.destination]));
 
@@ -54,7 +55,7 @@ export const linking: LinkingOptions<RootStackParamList> = {
       EnvironmentDetail: 'environments/env/:name',
       TemplateDetail: 'environments/template/:name',
       Shell: 'environments/terminal/:container',
-      Tabs: { screens: { Chat: 'chat', Work: 'work/:tab?', Orchestration: 'orchestration/:tab?', Environments: 'environments', Insights: 'insights/:tab?' } },
+      Tabs: { screens: { Chat: 'chat', Work: 'work/:tab?', Notes: 'notes', Orchestration: 'orchestration/:tab?', Environments: 'environments', Insights: 'insights/:tab?' } },
     },
   },
 };

@@ -21,6 +21,7 @@ from typing import Dict, Tuple
 DESTINATIONS: Dict[str, Tuple[str, str]] = {
     "/": ("chat", "chat"),
     "/work": ("work", "work"),
+    "/notes": ("notes", "chat"),
     "/orchestration": ("orchestration", "orchestration"),
     "/containers": ("environments", "environments"),
     "/trace": ("insights", "insights"),

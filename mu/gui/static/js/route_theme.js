@@ -230,7 +230,7 @@
 })();
 
 // Scenery (Wash theme only) — Settings → Appearance → Scenery.
-// Preference (localStorage `mucli-scenery`): "classic" (the default: each destination keeps its
+// Preference (localStorage `mucli-scenery`): "classic" (the default: a flat ground, and each destination keeps its
 // own scene and accent) or a pack from tokens.json scenery (desert, forest, ocean, space…), which
 // paints every destination with its watercolour and recolours the accent. Applied as
 // html[data-scenery] (removed for classic; the pre-paint bootstrap does the same); tokens.css does
@@ -418,6 +418,80 @@
     window.MuGlassBlur = { KEY: KEY, DEFAULT: DEFAULT, preference: preference, set: set, apply: apply };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { apply(null, { silent: true }); });
     else apply(null, { silent: true });
+})();
+
+// Background colour (Wash theme only) — Settings → Appearance → Background.
+// Preference (localStorage `mucli-base`): {paper?, dusk?} of {hex, vars}. The chosen colour
+// becomes the canvas; surfaces and hairlines are shaded from it. The variables are stored so
+// the pre-paint bootstrap only has to copy them. A colour too dark for Light, or too light for
+// Dark, is pulled back until text stays readable.
+// Controls: input[data-base-color="paper|dusk"]; button[data-base-reset="paper|dusk"].
+(function () {
+    'use strict';
+    var KEY = 'mucli-base';
+    var VARS = ['--wash-canvas', '--wash-surface', '--wash-sunken', '--wash-raised', '--wash-hairline', '--wash-hairline-strong'];
+    // Each shade is [white or black, percent] mixed into the base, in VARS order after canvas.
+    var SHADES = {
+        paper: [['white', 70], ['black', 3], ['white', 90], ['black', 8], ['black', 15]],
+        dusk: [['white', 3], ['black', 20], ['white', 8], ['white', 12], ['white', 21]],
+    };
+    function channels(hex) { return [1, 3, 5].map(function (i) { return parseInt(hex.slice(i, i + 2), 16); }); }
+    function luminance(rgb) {
+        var c = rgb.map(function (v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    }
+    function readable(theme, hex) {
+        var rgb = channels(hex);
+        var toward = theme === 'paper' ? 255 : 0;
+        while (theme === 'paper' ? luminance(rgb) < 0.78 : luminance(rgb) > 0.035) {
+            rgb = rgb.map(function (v) { return Math.round(v + (toward - v) * 0.08 + (toward ? 0.4 : -0.4)); });
+        }
+        return '#' + rgb.map(function (v) { return Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0'); }).join('');
+    }
+    function saved() {
+        try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { return {}; }
+    }
+    function standard(theme) { return window.WASH.themes[theme].canvas.toLowerCase(); }
+    function apply() {
+        var root = document.documentElement;
+        var theme = window.MuTheme.current();
+        var choice = root.getAttribute('data-palette') ? null : saved()[theme];
+        VARS.forEach(function (name) {
+            if (choice) root.style.setProperty(name, choice.vars[name]);
+            else root.style.removeProperty(name);
+        });
+        document.querySelectorAll('[data-base-color]').forEach(function (input) {
+            var side = input.getAttribute('data-base-color');
+            var mine = saved()[side];
+            if (window.WASH) input.value = mine ? mine.hex : standard(side);
+        });
+    }
+    function set(theme, value) {
+        var all = saved();
+        if (value) {
+            var hex = readable(theme, value);
+            var vars = { '--wash-canvas': hex };
+            SHADES[theme].forEach(function (shade, i) {
+                vars[VARS[i + 1]] = 'color-mix(in srgb, ' + hex + ', ' + shade[0] + ' ' + shade[1] + '%)';
+            });
+            all[theme] = { hex: hex, vars: vars };
+        } else delete all[theme];
+        try { localStorage.setItem(KEY, JSON.stringify(all)); } catch (_) { /* private mode */ }
+        apply();
+    }
+    document.addEventListener('change', function (event) {
+        var input = event.target.closest && event.target.closest('[data-base-color]');
+        if (input) set(input.getAttribute('data-base-color'), input.value);
+    });
+    document.addEventListener('click', function (event) {
+        var reset = event.target.closest && event.target.closest('[data-base-reset]');
+        if (reset) set(reset.getAttribute('data-base-reset'), null);
+    });
+    window.addEventListener('storage', function (event) { if (event.key === KEY) apply(); });
+    window.addEventListener('mucli-theme-change', apply);
+    window.MuBase = { KEY: KEY, set: set, apply: apply };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply);
+    else apply();
 })();
 
 // Text size — Settings → Appearance → Text size (every theme). Preference (localStorage

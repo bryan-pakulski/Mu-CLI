@@ -57,6 +57,7 @@ import { ToolCard } from '../ui/ToolCard';
 import { Pre } from '../ui/Card';
 import { useGlass } from '../ui/Glass';
 import { formatSeconds, formatTokenCount, formatUsd } from '../ui/turnStats';
+import { NoteMentions } from '../components/NoteMentions';
 
 export type ChatScreenProps = {
   mode: { name: string; label: string };
@@ -518,6 +519,7 @@ export function ChatScreen({ mode, onOpenModes, onOpenSettings, onOpenContext, a
       <Composer
         value={input}
         onChangeText={onInputChange}
+        above={<NoteMentions value={input} onChangeText={onInputChange} />}
         onSend={() => { void send(); }}
         onStop={stop}
         busy={streaming}

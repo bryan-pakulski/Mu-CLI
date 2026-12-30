@@ -259,13 +259,15 @@ def _save_plan_draft(service, job, facts, args):
 
 
 def _message(service, job, facts, args):
+    from mu.notes import expand_references
+
     from .states import effective_state
     text = str(args.get("text") or "").strip()
     if not text:
         raise CommandError("message requires text")
     # Delivered to the live stage by the stage runner (picked up from events).
     service.store.append_event(job.id, "stage_message", reason="human message",
-                               payload={"text": text[:8000], "stage": effective_state(facts.core).value})
+                               payload={"text": expand_references(text[:8000]), "stage": effective_state(facts.core).value})
     return ["session"], {}
 
 

@@ -12,10 +12,11 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 
 from mu.gui import csrf
 from mu.gui.devices import (
-    PairingError, clear_device_cookie, client_host, device_cookie, display_code, is_loopback, request_auth,
+    PairingError, bearer_token, clear_device_cookie, client_host, device_cookie, display_code, is_loopback, request_auth,
     request_device,
 )
 
@@ -134,6 +135,17 @@ def whoami(request: Request):
     device = request_device(request)
     return {"device": device.public() if device else None, "loopback": device is None,
             "auth": request_auth(request) or None}
+
+
+@router.get("/api/devices/app-session")
+def app_session(request: Request):
+    """The app opens the Notes page in a web view, which sends its bearer token on that first
+    load only. Give the same device its browser cookie so the page's requests are signed in."""
+    response = RedirectResponse("/notes?embed=1&app=1", status_code=303)
+    if request_auth(request) == "bearer":
+        response.headers["set-cookie"] = device_cookie(
+            bearer_token(request.headers), secure=request.url.scheme == "https")
+    return response
 
 
 @router.delete("/api/devices/self")

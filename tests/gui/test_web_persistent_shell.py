@@ -25,7 +25,8 @@ def client(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("path,nav,mode", [
     ("/", "chat", "chat"), ("/work", "work", "work"), ("/orchestration", "orchestration", "orchestration"),
-    ("/containers", "environments", "environments"), ("/trace", "insights", "insights"),
+    ("/containers", "environments", "environments"), ("/notes", "notes", "chat"),
+    ("/trace", "insights", "insights"),
     ("/models/costs", "insights", "insights"), ("/settings", "settings", "settings"),
 ])
 def test_browsers_get_the_shell_for_every_destination(client, path, nav, mode):

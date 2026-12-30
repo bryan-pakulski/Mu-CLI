@@ -23,6 +23,7 @@ import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ACCENTS, PALETTES, SCENERY, themeFor, type AccentName, type DestinationName, type PaletteName, type SceneryName, type Theme, type Tone3 } from './tokens';
 import { textScale as TEXT_SCALE } from './wash.generated';
+import { NO_BASE_COLORS, baseShades, readableBase, type BaseColors, type BaseSide } from './baseColor';
 
 export type ThemePreference = 'system' | 'paper' | 'dusk';
 export type ThemeName = 'paper' | 'dusk';
@@ -33,6 +34,7 @@ export const PALETTE_STORAGE_KEY = '@mucli/palette';
 export const SCENERY_STORAGE_KEY = '@mucli/scenery';
 export const ACCENT_STORAGE_KEY = '@mucli/accent';
 export const GLASS_STORAGE_KEY = '@mucli/glass';
+export const BASE_COLOR_STORAGE_KEY = '@mucli/base-color';
 export const GLASS_DEFAULT = 60;
 export const TEXT_SCALE_STORAGE_KEY = '@mucli/text-scale';
 export const TEXT_SCALE_RANGE = TEXT_SCALE;
@@ -111,6 +113,9 @@ export type ThemeContextValue = Theme & {
   /** Text size in percent of the design (100 = as designed). */
   textScale: number;
   setTextScale: (percent: number) => void;
+  /** The user's own background per side (Wash only); null is the standard one. */
+  baseColors: BaseColors;
+  setBaseColor: (side: BaseSide, hex: string | null) => void;
 };
 
 const noop = () => undefined;
@@ -141,6 +146,8 @@ const ThemeContext = createContext<ThemeContextValue>({
   accent: DEFAULT_THEME.colors.destination.chat,
   textScale: TEXT_SCALE.default,
   setTextScale: noop,
+  baseColors: NO_BASE_COLORS,
+  setBaseColor: noop,
 });
 
 export function ThemeProvider({ children, statusBar = true }: { children: React.ReactNode; statusBar?: boolean }) {
@@ -154,11 +161,13 @@ export function ThemeProvider({ children, statusBar = true }: { children: React.
   const [destination, setDestinationState] = useState<DestinationName>('chat');
   const [textScale, setTextScaleState] = useState<number>(TEXT_SCALE.default);
 
+  const [baseColors, setBaseColors] = useState<BaseColors>(NO_BASE_COLORS);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const [themeRaw, decorationRaw, paletteRaw, glassRaw, scaleRaw, sceneryRaw, accentRaw] = await Promise.all([
+        const [themeRaw, decorationRaw, paletteRaw, glassRaw, scaleRaw, sceneryRaw, accentRaw, baseRaw] = await Promise.all([
           AsyncStorage.getItem(THEME_STORAGE_KEY),
           AsyncStorage.getItem(DECORATION_STORAGE_KEY),
           AsyncStorage.getItem(PALETTE_STORAGE_KEY),
@@ -166,6 +175,7 @@ export function ThemeProvider({ children, statusBar = true }: { children: React.
           AsyncStorage.getItem(TEXT_SCALE_STORAGE_KEY),
           AsyncStorage.getItem(SCENERY_STORAGE_KEY),
           AsyncStorage.getItem(ACCENT_STORAGE_KEY),
+          AsyncStorage.getItem(BASE_COLOR_STORAGE_KEY),
         ]);
         if (cancelled) return;
         // Only touch state when storage differs from the defaults, so a
@@ -183,6 +193,10 @@ export function ThemeProvider({ children, statusBar = true }: { children: React.
         if (storedGlass !== GLASS_DEFAULT) setGlassState(storedGlass);
         const storedScale = parseTextScale(scaleRaw);
         if (storedScale !== TEXT_SCALE.default) setTextScaleState(storedScale);
+        if (baseRaw) {
+          const stored = JSON.parse(baseRaw) as Partial<BaseColors>;
+          setBaseColors({ paper: readableBase('paper', stored.paper), dusk: readableBase('dusk', stored.dusk) });
+        }
       } catch {
         // Storage unavailable: keep following the OS.
       }
@@ -234,7 +248,19 @@ export function ThemeProvider({ children, statusBar = true }: { children: React.
   const name = resolveThemeName(preference, scheme);
   const toggleTheme = useCallback(() => setPreference(name === 'dusk' ? 'paper' : 'dusk'), [name, setPreference]);
   const scenery = palette ? null : sceneryChoice;
-  const theme = useMemo(() => themeFor(name, palette, scenery, accentChoice), [name, palette, scenery, accentChoice]);
+  const setBaseColor = useCallback((side: BaseSide, hex: string | null) => {
+    setBaseColors(prev => {
+      const next = { ...prev, [side]: readableBase(side, hex) };
+      AsyncStorage.setItem(BASE_COLOR_STORAGE_KEY, JSON.stringify(next)).catch(noop);
+      return next;
+    });
+  }, []);
+
+  const base = palette ? null : baseColors[name];
+  const theme = useMemo(() => {
+    const chosen = themeFor(name, palette, scenery, accentChoice);
+    return base ? { ...chosen, colors: { ...chosen.colors, ...baseShades(name, base) } } : chosen;
+  }, [name, palette, scenery, accentChoice, base]);
 
   const value = useMemo<ThemeContextValue>(() => ({
     ...theme,
@@ -260,7 +286,9 @@ export function ThemeProvider({ children, statusBar = true }: { children: React.
     accent: theme.colors.destination[destination],
     textScale,
     setTextScale,
-  }), [theme, name, preference, reduceDecoration, palette, scenery, sceneryChoice, accentChoice, glass, destination, textScale,
+    baseColors,
+    setBaseColor,
+  }), [baseColors, setBaseColor, theme, name, preference, reduceDecoration, palette, scenery, sceneryChoice, accentChoice, glass, destination, textScale,
        setPreference, setReduceDecoration, setPalette, setScenery, setAccent, setGlass, setDestination, setTextScale, toggleTheme]);
 
   return (

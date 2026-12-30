@@ -674,6 +674,9 @@ kbd {
 @media (width < 840px) {
     /* Inside the shell the phone menu button floats over the bar's start. */
     html[data-embed] .w-pagehead { padding-left: calc(var(--wash-space-3) + var(--wash-size-control) + var(--wash-space-3)); }
+    /* Inside the mobile app, which has its own navigation. */
+    html[data-app] .w-shell__menu { display: none; }
+    html[data-app] .w-pagehead { padding-left: var(--wash-space-4); }
     .w-pagehead {
         grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas:
@@ -969,6 +972,9 @@ kbd {
 [data-palette] [data-glass-setting],
 [data-palette] [data-scenery-setting] { display: none; }
 .w-glassctl { display: inline-flex; align-items: center; gap: var(--wash-space-3); }
+.w-glassctl input[type="color"] { width: 56px; height: 32px; min-height: 0; padding: 2px; border: 1px solid var(--wash-hairline); border-radius: var(--wash-radius-sm); background: transparent; cursor: pointer; }
+.w-glassctl input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.w-glassctl input[type="color"]::-webkit-color-swatch { border: 0; border-radius: var(--wash-radius-sm); }
 .w-glassctl .w-slider { width: 160px; }
 .w-glassctl output { min-width: 3.5ch; color: var(--wash-ink-2); font-variant-numeric: tabular-nums; text-align: right; }
 
@@ -1011,3 +1017,13 @@ kbd {
 .w-access__switch .w-row__sub { white-space: normal; }
 .w-access__switch .w-switch__input { margin-top: 2px; }
 .w-access__group { display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; min-width: 0; }
+
+/* The "@" note picker (note_mentions.js), on any composer or job textarea. */
+@layer components {
+    .note-mentions { position: fixed; z-index: var(--wash-z-popover); max-height: min(280px, 40vh); margin: 0; padding: 6px; overflow-y: auto; list-style: none; border: 1px solid var(--w-glass-line); border-radius: var(--wash-radius-sm); background: var(--w-glass-fill-strong); backdrop-filter: var(--w-glass-filter-strong); box-shadow: var(--w-glass-lift-2); }
+    .note-mentions > li { padding: var(--wash-space-2) var(--wash-space-3); border-radius: var(--wash-radius-xs); cursor: pointer; }
+    .note-mentions > li[aria-selected="true"] { background: var(--wash-surface); }
+    .note-mentions > li[data-kind="folder"] { font-weight: 500; }
+    .note-mentions > li[data-kind="folder"]::after { content: "\203A"; float: right; color: var(--wash-ink-3); }
+    .note-mentions > li[data-kind="up"] { color: var(--wash-ink-3); }
+}
